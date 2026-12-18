@@ -84,3 +84,22 @@ def test_top_passages_do_not_heavily_overlap():
         for b in top[i + 1:]:
             shared = min(a.start + len(a.text), b.start + len(b.text)) - max(a.start, b.start)
             assert shared <= 0.5 * min(len(a.text), len(b.text))
+
+
+# --- quantity-aware ranking --------------------------------------------------------------
+from claim_verifier.evidence import quantities  # noqa: E402
+
+
+def test_quantities_are_the_words_that_follow_a_number():
+    assert quantities("roughly 50 billion training tokens") == {"billion", "train", "token"}
+    assert quantities("BERTLARGE contains 340M parameters") == {"million", "parameter"}
+    assert quantities("trained for 3 epochs on the data") == {"epoch"}
+    assert quantities("no numbers here") == set()
+
+
+def test_passage_with_a_different_number_for_the_same_quantity_ranks_first():
+    filler = " ".join(f"Sentence {w} discusses model size and training in general terms." for w in
+                      ("one", "two", "three", "four", "five", "six", "seven", "eight"))
+    text = (filler + " All models were trained for a total of 300 billion tokens. " + filler)
+    top = rank("Every model saw roughly 50 billion training tokens.", text, k=1)[0]
+    assert "300 billion tokens" in top.text

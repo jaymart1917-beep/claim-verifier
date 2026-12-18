@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .evidence import figures, tokenize
+from .evidence import figures, quantities, tokenize
 from .models import Claim, Passage, ResolveStatus, Source, Verdict
 from .verbatim import check_quote, snap_quote
 
@@ -28,35 +28,24 @@ Verdicts:
 - PARTIAL: every number in the claim matches, but the claim is broader, stronger or more certain than the source (e.g. "every task" where the source says "eleven tasks"), or adds a part the passages don't cover.
 - UNSUPPORTED: the passages do not address the claim. If the source is about a related topic but never states the claimed fact or number, that is UNSUPPORTED, not CONTRADICTED: silence is not contradiction.
 
+Judge meaning, not wording: a faithful paraphrase of the source is SUPPORTED. Compare every number in the claim digit by digit with the source.
+
 The input has two parts. WHAT THE REPORT SAYS gives the atomic claim and the report's original sentence it came from: judge what the report actually said, so if the atomic claim dropped a hedge or qualifier that is in the sentence, judge the sentence's meaning, and only the part attributed to this source's citation id. "The cited work" in a claim means this source. WHAT THE SOURCE SAYS gives numbered passages from the cited source.
 
+Fill the fields in order: first the quote, then the reason, then the verdict that follows from them.
 "quote": copy, character for character, the sentence or sentences from the SOURCE passages that best support or refute the claim (at least 4 words). Never quote the report's claim or sentence. Never paraphrase, never combine words from different places, never fix typos. Use "" only for UNSUPPORTED.
 "reason": one or two plain sentences explaining the verdict, naming any number or scope difference."""
 
+# Field order matters: constrained decoding generates properties in order, so
+# evidence and reasoning come BEFORE the verdict they should determine.
 JUDGE_SCHEMA = {
     "type": "object",
     "properties": {
-        "verdict": {"type": "string", "enum": LLM_VERDICTS},
-        "reason": {"type": "string"},
         "quote": {"type": "string"},
+        "reason": {"type": "string"},
+        "verdict": {"type": "string", "enum": LLM_VERDICTS},
     },
-    "required": ["verdict", "reason", "quote"],
-}
-
-
-CONFIRM_SYSTEM = """You check one narrow question about a claim and a quote from its cited source.
-same_subject: is the quote about the SAME specific quantity, measurement or finding the claim is about? Being on the same general topic is not enough.
-conflicts: does the quote state a value or finding that is incompatible with the claim?
-Answer from the two texts only."""
-
-CONFIRM_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "same_subject": {"type": "boolean"},
-        "conflicts": {"type": "boolean"},
-        "why": {"type": "string"},
-    },
-    "required": ["same_subject", "conflicts", "why"],
+    "required": ["quote", "reason", "verdict"],
 }
 
 
@@ -65,22 +54,17 @@ def number_conflict(claim_text: str, quote: str, min_overlap: float = 0.5) -> bo
     different figure ('20x deeper' vs '8x deeper'). True when the quote shares
     most of the claim's words and each side has a figure the other lacks."""
     claim_figs, quote_figs = figures(claim_text), figures(quote)
-    if not (claim_figs - quote_figs and quote_figs - claim_figs):
+    # The quote must give a figure the claim doesn't. (The claim's own figure may
+    # still appear in the quote, attached to something else: "110M" for BERT-Base.)
+    if not (claim_figs and quote_figs - claim_figs):
         return False
+    if quantities(claim_text) & quantities(quote):
+        return True        # a different number for the same counted thing ("billion tokens")
     words = {t for t in tokenize(claim_text) if not t[0].isdigit()}
     if not words:
         return False
     quote_words = set(tokenize(quote))
     return len(words & quote_words) / len(words) >= min_overlap
-
-
-def confirm_contradiction(llm, claim_text: str, quote: str) -> tuple[bool, str]:
-    """Second, narrower look at a CONTRADICTED verdict: small models often say
-    'contradicted' when the source is merely silent on the claim."""
-    data = llm.chat_json(CONFIRM_SYSTEM, f"Claim: {claim_text}\nQuote from the source: {quote}\n"
-                         "Return JSON: {\"same_subject\": ..., \"conflicts\": ..., \"why\": ...}",
-                         CONFIRM_SCHEMA, name="confirm", max_tokens=300)
-    return bool(data.get("same_subject")) and bool(data.get("conflicts")), str(data.get("why", "")).strip()
 
 
 @dataclass
@@ -119,7 +103,7 @@ def build_prompt(claim: Claim, key: str, source: Source, text_kind: str, passage
             "=== WHAT THE SOURCE SAYS (quote only from these passages) ===\n"
             f"Source: \"{source.title}\" ({authors}, {source.year}). Passages are from the {kind}.\n\n"
             f"{blocks}\n\n"
-            "Return JSON: {\"verdict\": ..., \"reason\": ..., \"quote\": ...}")
+            "Return JSON: {\"quote\": ..., \"reason\": ..., \"verdict\": ...}")
 
 
 def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages: list[Passage],
@@ -163,14 +147,23 @@ def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages:
     verdict = Verdict(data["verdict"])
     reason = str(data.get("reason", "")).strip()
     quote = str(data.get("quote", "")).strip() if verdict.value in NEEDS_QUOTE else ""
-    if verdict == Verdict.CONTRADICTED and number_conflict(claim.text, quote):
-        flags.append("contradiction confirmed: figures differ for the same statement")
+    missing = figures(claim.text) - figures(quote)
+    if verdict == Verdict.SUPPORTED and missing:
+        # Support must cover the claim's numbers; a quote without them can't.
+        shown = ", ".join(sorted(missing))
+        if number_conflict(claim.text, quote):
+            verdict = Verdict.CONTRADICTED
+            flags.append(f"SUPPORTED overruled: the quote gives a different figure than the claim's {shown}")
+        else:
+            verdict = Verdict.PARTIAL
+            flags.append(f"SUPPORTED downgraded: the claim's figure {shown} is not in the quoted evidence")
     elif verdict == Verdict.CONTRADICTED:
-        confirmed, why = confirm_contradiction(llm, claim.text, quote)
-        if not confirmed:
-            verdict, quote = Verdict.UNSUPPORTED, ""
-            reason = f"The source does not address this claim; the passage first cited is about something else. {why}".strip()
-            flags.append("contradiction not confirmed: downgraded to UNSUPPORTED")
+        # A figure mismatch is checked in code. Anything else rests on the model
+        # alone, so say so. (A second LLM "confirm" call was tried and removed:
+        # the 8B model's answers contradicted its own explanations.)
+        flags.append("contradiction confirmed: figures differ for the same statement"
+                     if number_conflict(claim.text, quote) else
+                     "contradiction rests on the judge's reading alone: check by hand")
     if text_kind == "abstract_only":
         if verdict == Verdict.UNSUPPORTED:
             # Silence in an abstract is not evidence the paper doesn't say it.

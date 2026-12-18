@@ -18,7 +18,7 @@ WINDOW = 4            # sentences per passage
 STRIDE = 2            # step between windows, so passages overlap by one sentence
 MAX_SENTENCE = 600    # chars; longer "sentences" (tables, equations) are cut up
 TOP_K = 3
-NUMBER_BONUS = 0.4    # x best BM25 score, per figure from the claim found in a passage
+QUANTITY_BONUS = 0.4  # x best BM25 score, per claim quantity (unit) a passage gives a number for
 
 _UNITS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
           "fifteen sixteen seventeen eighteen nineteen").split()
@@ -78,6 +78,26 @@ def figures(text: str) -> set[str]:
     return {t.rstrip("%").replace(",", "") for t in TOKEN_RE.findall(words_to_digits(text)) if t[0].isdigit()}
 
 
+_UNIT_ALIASES = {"m": "million", "b": "billion", "bn": "billion", "k": "thousand", "%": "percent"}
+_NUM_UNIT_RE = re.compile(r"(\d+(?:[.,]\d+)*)\s*(%|[A-Za-z]+)?(?:[\s-]+([A-Za-z]+))?(?:[\s-]+([A-Za-z]+))?")
+
+
+def quantities(text: str) -> set[str]:
+    """Words that directly follow a number, i.e. what is being counted:
+    '50 billion training tokens' -> {billion, train, token}; '110M parameters'
+    -> {million, parameter}. Stops at the first stopword."""
+    out: set[str] = set()
+    for m in _NUM_UNIT_RE.finditer(words_to_digits(text)):
+        for word in m.groups()[1:]:
+            if not word:
+                continue
+            word = _UNIT_ALIASES.get(word.lower(), word.lower())
+            if word in STOPWORDS or len(word) < 2:
+                break
+            out.add(_stem(word))
+    return out
+
+
 def sentence_spans(text: str) -> list[tuple[int, int]]:
     """(start, end) of each sentence in `text` (already flattened)."""
     protected = _protect(text)           # same length: abbreviation dots are masked
@@ -126,13 +146,15 @@ def rank(claim: str, text: str, k: int = TOP_K) -> list[Passage]:
     if not query or not any(corpus):
         return passages[:k]
     scores = list(BM25Okapi(corpus).get_scores(query))
-    # Exact figures are the strongest signal for factual claims: boost passages
-    # that contain the claim's numbers (a distorted number simply gets no boost).
-    numbers = figures(claim)
-    if numbers:
+    # Boost passages that give a number for the same quantity as the claim,
+    # whatever the value: "300 billion tokens" for a claim of "50 billion tokens".
+    # (Boosting the claim's exact figures was measured to hurt: it pulls in
+    # unrelated passages that happen to repeat the number.)
+    units = quantities(claim)
+    if units:
         best = max(max(scores), 1e-9)
         for i, p in enumerate(passages):
-            scores[i] += NUMBER_BONUS * best * min(2, len(numbers & figures(p.text)))
+            scores[i] += QUANTITY_BONUS * best * min(2, len(units & quantities(p.text)))
     order = sorted(range(len(passages)), key=lambda i: scores[i], reverse=True)
     chosen: list[Passage] = []
     for i in order:

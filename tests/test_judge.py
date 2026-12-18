@@ -124,12 +124,24 @@ def test_number_conflict_confirms_without_extra_call():
     assert j.verdict == Verdict.CONTRADICTED and len(llm.prompts) == 1
 
 
-def test_unconfirmed_contradiction_is_downgraded():
-    llm = ScriptedLLM({"verdict": "CONTRADICTED", "reason": "x", "quote": GOOD_QUOTE},
-                      {"same_subject": False, "conflicts": False, "why": "Different topic."})
-    j = run(llm, claim("Only 36% of psychology replications were significant."))
-    assert j.verdict == Verdict.UNSUPPORTED and j.quote == ""
-    assert llm.prompts[1][0] == "confirm"
+def test_contradiction_without_figure_mismatch_is_kept_but_flagged():
+    llm = ScriptedLLM({"verdict": "CONTRADICTED", "reason": "x", "quote": GOOD_QUOTE})
+    j = run(llm, claim("The model performs poorly on English-to-German translation."))
+    assert j.verdict == Verdict.CONTRADICTED and len(llm.prompts) == 1
+    assert any("check by hand" in f for f in j.flags)
+
+
+def test_supported_without_the_claims_figure_is_downgraded():
+    j = run(ScriptedLLM({"verdict": "SUPPORTED", "reason": "x",
+                         "quote": "The method is straightforward to implement and has little memory requirements."}),
+            claim("The method has little memory requirements and needs 4 GB of RAM."))
+    assert j.verdict == Verdict.PARTIAL and any("not in the quoted evidence" in f for f in j.flags)
+
+
+def test_supported_with_a_different_figure_is_overruled():
+    j = run(ScriptedLLM({"verdict": "SUPPORTED", "reason": "x", "quote": GOOD_QUOTE}),
+            claim("Our model achieves 31.2 BLEU on the WMT 2014 English-to-German translation task."))
+    assert j.verdict == Verdict.CONTRADICTED and any("overruled" in f for f in j.flags)
 
 
 @pytest.mark.parametrize("claim_text,quote,expected", [
@@ -138,6 +150,12 @@ def test_unconfirmed_contradiction_is_downgraded():
     ("Only 36% of replications were statistically significant.",
      "the poststudy probability that a research finding is true is only 4.4", False),
     ("The model reached 28.4 BLEU.", "Our model achieves 28.4 BLEU on WMT.", False),  # same figure
+    # few shared words, but a different number for the same counted thing
+    ("Every GPT-3 model size saw roughly 50 billion training tokens.",
+     "All models were trained for a total of 300 billion tokens.", True),
+    # the claim's own figure appears, attached to another model
+    ("BERT-Large has about 110 million parameters.",
+     "BERTBASE contains 110M parameters and BERTLARGE contains 340M parameters", True),
 ])
 def test_number_conflict(claim_text, quote, expected):
     assert number_conflict(claim_text, quote) is expected

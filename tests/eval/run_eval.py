@@ -64,10 +64,10 @@ def run_resolve(cases: list[dict], resolver: Resolver) -> list[dict]:
 
 
 def report_resolve(rows: list[dict]) -> float:
-    print(f"\n{'id':<4} {'category':<18} {'expected':<11} {'predicted':<13} {'flags':<16} ok")
+    print(f"\n{'id':<4} {'category':<22} {'expected':<11} {'predicted':<13} {'flags':<16} ok")
     for r in rows:
         ok = r["expected"] == r["predicted"] and r["expected_flags"] == r["flags"]
-        print(f"{r['id']:<4} {r['category']:<18} {r['expected']:<11} {r['predicted']:<13} "
+        print(f"{r['id']:<4} {r['category']:<22} {r['expected']:<11} {r['predicted']:<13} "
               f"{','.join(r['flags']) or '-':<16} {'yes' if ok else 'NO'}")
 
     print("\nExistence accuracy by expected verdict type")
@@ -110,9 +110,9 @@ def run_evidence(cases: list[dict], resolver: Resolver, retriever: Retriever) ->
 
 
 def report_evidence(rows: list[dict]) -> float:
-    print(f"\n{'id':<4} {'category':<18} {'text':<14} {'in text':<8} {'rank in top 3'}")
+    print(f"\n{'id':<4} {'category':<22} {'text':<14} {'in text':<8} {'rank in top 3'}")
     for r in rows:
-        print(f"{r['id']:<4} {r['category']:<18} {r['text_kind']:<14} {'yes' if r['in_text'] else 'NO':<8} "
+        print(f"{r['id']:<4} {r['category']:<22} {r['text_kind']:<14} {'yes' if r['in_text'] else 'NO':<8} "
               f"{r['rank'] or 'MISS'}")
         if not r["rank"]:
             print(f"     top passage: {r['top'][:160]}...")
@@ -133,7 +133,10 @@ def run_full(cases: list[dict], cfg) -> list[dict]:
     print(f"judge model: {ctx.llm.model}")
     rows = []
     for case in cases:
-        result = check_claim(case["claim"], citation_of(case), ctx)
+        sentence = case.get("sentence")
+        if sentence:
+            sentence = sentence.replace("[1]", f"[{case['id']}]")  # same id the judge is told
+        result = check_claim(case["claim"], citation_of(case), ctx, sentence=sentence)
         rows.append({"id": case["id"], "category": case["category"], "expected": case["expected"],
                      "predicted": result.verdict.value if result.verdict else "NONE",
                      "reason": result.reason, "quote": result.quote, "flags": result.flags})
@@ -142,10 +145,10 @@ def run_full(cases: list[dict], cfg) -> list[dict]:
 
 
 def report_full(rows: list[dict]) -> float:
-    print(f"\n{'id':<4} {'category':<18} {'expected':<13} {'predicted':<13} ok")
+    print(f"\n{'id':<4} {'category':<22} {'expected':<13} {'predicted':<13} ok")
     for r in rows:
         ok = r["expected"] == r["predicted"]
-        print(f"{r['id']:<4} {r['category']:<18} {r['expected']:<13} {r['predicted']:<13} {'yes' if ok else 'NO'}")
+        print(f"{r['id']:<4} {r['category']:<22} {r['expected']:<13} {r['predicted']:<13} {'yes' if ok else 'NO'}")
         if not ok:
             print(f"     reason: {r['reason'][:220]}")
             if r["quote"]:
@@ -177,14 +180,15 @@ def report_full(rows: list[dict]) -> float:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--stage", choices=["resolve", "evidence", "full"], default="full")
-    ap.add_argument("--cases", default=str(HERE / "cases.jsonl"))
+    ap.add_argument("--cases", default=str(HERE / "cases.jsonl"),
+                    help="cases file (cases.jsonl; heldout.jsonl was held out until its first run, see its header)")
     ap.add_argument("--refresh", action="store_true", help="ignore the cache")
     ap.add_argument("--json", help="also write per-case results to this file")
     args = ap.parse_args(argv)
 
     cfg = load_config(refresh=args.refresh)
     cases = load_cases(Path(args.cases))
-    print(f"{len(cases)} cases, stage: {args.stage}")
+    print(f"{len(cases)} cases from {Path(args.cases).name}, stage: {args.stage}")
     t0 = time.perf_counter()
     if args.stage == "resolve":
         cache = Cache(cfg.cache_path)
