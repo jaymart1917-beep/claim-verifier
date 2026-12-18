@@ -208,7 +208,7 @@ button.chip{cursor:pointer;font-family:inherit}button.chip[aria-pressed=false]{o
 .contradicted{color:var(--con);background:var(--con-bg)}.unverifiable{color:var(--unv);background:var(--unv-bg)}.fabricated{color:var(--fab);background:var(--fab-bg)}.not-judged{color:var(--nj);background:var(--nj-bg)}
 .b-supported{background:var(--sup)}.b-partial{background:var(--par)}.b-unsupported{background:var(--uns)}.b-contradicted{background:var(--con)}.b-unverifiable{background:var(--unv)}.b-fabricated{background:var(--fab)}.b-not-judged{background:var(--line)}
 table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
-th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}td.num{text-align:right;color:var(--muted);width:1%;white-space:nowrap;overflow-wrap:normal}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600}td.num,th.num{text-align:right;color:var(--muted);width:3.5em;min-width:3.5em;white-space:nowrap;overflow-wrap:normal;word-break:keep-all}
 tr.row:hover{background:var(--card)}td{overflow-wrap:anywhere}.src{white-space:nowrap;margin:1px 0}.wrap{overflow-x:auto}
 .claim{border:1px solid var(--line);border-left-width:4px;border-radius:8px;padding:14px 16px;margin:14px 0;scroll-margin-top:12px}
 .claim.v-supported{border-left-color:var(--sup)}.claim.v-partial{border-left-color:var(--par)}.claim.v-unsupported{border-left-color:var(--uns)}.claim.v-contradicted{border-left-color:var(--con)}.claim.v-unverifiable{border-left-color:var(--unv)}.claim.v-fabricated{border-left-color:var(--fab)}.claim.v-not-judged{border-left-color:var(--line)}
@@ -314,11 +314,11 @@ def render_html(result) -> str:
 <div class="legend">{filters}</div><div class="muted" style="margin-top:6px">Click a verdict to hide or show those claims.</div></div></div>
 {warnings}
 <h2>Claims</h2>
-<div class="wrap"><table><thead><tr><th>#</th><th>Verdict</th><th>Claim</th><th>Sources</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>
+<div class="wrap"><table><thead><tr><th class="num">#</th><th>Verdict</th><th>Claim</th><th>Sources</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>
 <h2>Details</h2>
 {"".join(details)}
 <h2>Sources</h2>
-<div class="wrap"><table><thead><tr><th>Key</th><th>Cited as</th><th>Found</th><th>Text checked</th><th>Metadata mismatches</th></tr></thead><tbody>{"".join(src_rows)}</tbody></table></div>
+<div class="wrap"><table><thead><tr><th class="num">Key</th><th>Cited as</th><th>Found</th><th>Text checked</th><th>Metadata mismatches</th></tr></thead><tbody>{"".join(src_rows)}</tbody></table></div>
 <h2>How to read this</h2>
 <dl class="how">{how}</dl>
 <p class="muted">The score counts a claim as supported if any of its cited sources supports it. Every quote was checked to appear verbatim in the source text. Verdicts come from a local LLM and can be wrong: read the quote and the passages before relying on one.</p>

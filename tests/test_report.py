@@ -89,3 +89,10 @@ def test_write_reports_creates_both_files(tmp_path):
     assert md_path.name == "my_report-verification.md" and html_path.name == "my_report-verification.html"
     assert md_path.read_text(encoding="utf-8").startswith("# Claim verification: my_report.md")
     assert html_path.read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
+
+
+def test_claim_number_column_never_wraps():
+    page = render_html(make_result())
+    assert '<th class="num">#</th>' in page
+    css = page[page.index("td.num,th.num{"):].split("}", 1)[0]
+    assert "white-space:nowrap" in css and "min-width:3.5em" in css
