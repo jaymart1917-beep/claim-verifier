@@ -57,6 +57,7 @@ class Http:
         self._last_call: dict[str, float] = {}
         self.failures: list[tuple[str, int]] = []   # (url, status) of uncached errors
         self.host_headers: dict[str, dict] = {}      # e.g. API keys for one host
+        self.limited_hosts: set[str] = set()         # still 429 after retries: skip this run
 
     def _wait_turn(self, host: str) -> None:
         last = self._last_call.get(host)
@@ -81,6 +82,9 @@ class Http:
                                 hit["final_url"] or url, from_cache=True)
 
         host = urlparse(url).netloc
+        if host in self.limited_hosts:
+            self.failures.append((url, 429))
+            return Response(url, 429, b"skipped: host rate-limited earlier in this run", "", url)
         last_error: Exception | None = None
         for attempt in range(self.retries):
             self._wait_turn(host)
@@ -100,6 +104,8 @@ class Http:
                     time.sleep(min(wait, 30))
                     continue
                 self.failures.append((url, r.status_code))
+                if r.status_code == 429:
+                    self.limited_hosts.add(host)
                 return Response(url, r.status_code, r.content,
                                 r.headers.get("Content-Type", ""), r.url)
             resp = Response(url, r.status_code, r.content,

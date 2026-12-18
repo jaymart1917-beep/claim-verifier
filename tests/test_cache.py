@@ -45,3 +45,15 @@ def test_http_does_not_cache_server_errors(monkeypatch):
     r = http.get("https://api.example/y")
     assert r.status == 503
     assert c.get_http(make_key("GET", "https://api.example/y", {}, "")) is None
+
+
+def test_rate_limited_host_is_skipped_for_rest_of_run(monkeypatch):
+    http = Http(Cache(":memory:"), retries=1, min_interval=0)
+    calls = []
+
+    class R:
+        status_code, content, headers, url = 429, b"slow down", {}, "https://api.example/a"
+    monkeypatch.setattr(http.session, "get", lambda *a, **k: calls.append(1) or R())
+    assert http.get("https://api.example/a").status == 429
+    assert http.get("https://api.example/b").status == 429
+    assert len(calls) == 1 and len(http.failures) == 2

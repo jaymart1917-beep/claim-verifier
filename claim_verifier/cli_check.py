@@ -1,0 +1,106 @@
+"""The `check` command: run the pipeline up to --stage and print what each stage found."""
+
+from __future__ import annotations
+
+import sys
+import time
+
+from .cache import Cache
+from .config import load_config
+from .extract import extract
+from .ingest import read_report
+from .http import Http
+from .llm import LLM
+from .models import ResolveStatus
+from .resolve import resolve_all
+
+
+def _print_sources(citations, sources) -> None:
+    _p("\n--- sources ---")
+    for key in [k for k in citations if k in sources]:
+        s, c = sources[key], citations[key]
+        _p(f"[{key}] {s.status.value:<9} {c.title or c.raw[:60]}")
+        if s.status.value in ("FOUND", "AMBIGUOUS") and s.title:
+            first = s.authors[0] if s.authors else "?"
+            _p(f"      found: \"{s.title}\" ({first}, {s.year}) via {s.matched_via}, title score {s.match_score:.0f}")
+            text = "abstract" if s.abstract else "no abstract"
+            _p(f"      {text}; {len(s.oa_urls)} open-access link(s)"
+               + (f"; doi {s.doi}" if s.doi else "") + (f"; arXiv {s.arxiv_id}" if s.arxiv_id else ""))
+        for m in s.mismatches:
+            _p(f"      ! {m.severity} {m.field} mismatch: cited {m.cited!r}, found {m.found!r}")
+        for n in s.notes:
+            _p(f"      - {n}")
+
+
+def _p(*a) -> None:
+    print(*a, flush=True)
+
+
+def run_check(args) -> int:
+    cfg = load_config(args.config, refresh=args.refresh)
+    if args.no_llm:
+        cfg.extract_use_llm = "never"
+    t0 = time.perf_counter()
+
+    try:
+        doc = read_report(args.report)
+    except (FileNotFoundError, ValueError) as e:
+        _p(f"error: {e}")
+        return 2
+
+    _p(f"[1/7 ingest] {doc.path.name} ({doc.kind}): {len(doc.text):,} chars, "
+       f"body {len(doc.body):,}, references {len(doc.references):,}")
+    if args.stage == "ingest":
+        _p("\n--- references section ---")
+        _p(doc.references or "(no reference section found)")
+        return 0
+
+    cache = Cache(cfg.cache_path)
+    llm = None
+    if cfg.extract_use_llm != "never":
+        candidate = LLM(cfg, cache)
+        if candidate.available():
+            llm = candidate
+        elif cfg.extract_use_llm == "always":
+            _p(f"error: LM Studio is not reachable at {cfg.llm_base_url}")
+            return 2
+        else:
+            _p(f"  note: LM Studio not reachable at {cfg.llm_base_url}; using deterministic extraction")
+
+    ex = extract(doc, llm=llm)
+    mode = f"LLM ({llm.model})" if ex.used_llm else "deterministic"
+    _p(f"[2/7 extract] {len(ex.claims)} claims, {len(ex.citations)} citations, mode: {mode}")
+    for w in ex.warnings:
+        _p(f"  warning: {w}")
+    if args.stage == "extract":
+        _p("\n--- citations ---")
+        for key, c in ex.citations.items():
+            ids = ", ".join(x for x in (f"doi:{c.doi}" if c.doi else "", f"arXiv:{c.arxiv_id}" if c.arxiv_id else "") if x)
+            _p(f"[{key}] {', '.join(c.authors[:3]) or '?'} ({c.year or '?'}) {c.title or '(no title)'}"
+               f"{'  | ' + ids if ids else ''}{'  | ' + c.url if c.url and not c.doi else ''}")
+        _p("\n--- claims ---")
+        for cl in ex.claims:
+            _p(f"{cl.id:>3}. [{', '.join(cl.citation_keys)}] {cl.text}")
+        _p(f"\ndone in {time.perf_counter() - t0:.1f}s")
+        return 0
+
+    http = Http(cache, cfg.http_timeout, cfg.http_retries, cfg.http_min_interval, cfg.refresh)
+    cited = list(dict.fromkeys(k for cl in ex.claims for k in cl.citation_keys))
+    t1 = time.perf_counter()
+    sources = resolve_all(ex.citations, http, cfg, keys=cited,
+                          progress=lambda k, s: _p(f"  [{k}] {s.status.value}"))
+    found = sum(s.status == ResolveStatus.FOUND for s in sources.values())
+    _p(f"[3/7 resolve] {found}/{len(sources)} sources found in {time.perf_counter() - t1:.1f}s "
+       f"(cache: {cache.hits} hits, {cache.misses} misses)")
+    if args.stage == "resolve":
+        _print_sources(ex.citations, sources)
+        _p(f"\ndone in {time.perf_counter() - t0:.1f}s")
+        return 0
+
+    _p(f"stage {args.stage!r} is not built yet")
+    _p(f"done in {time.perf_counter() - t0:.1f}s")
+    return 0 if args.stage == "ingest" else 1
+
+
+if __name__ == "__main__":
+    sys.exit("use: python -m claim_verifier check ...")
