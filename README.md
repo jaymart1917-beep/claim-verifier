@@ -167,7 +167,7 @@ The 5/10 is the only clean held-out number. Once I changed the code based on the
 
 ## Known limits
 
-- **BM25 only matches words.** If the deciding sentence is phrased differently from the claim, it may not reach the top 3. The CIFAR-10 claim in the sample report fails this way: the paper writes "10³-layer" and "worse than our 110-layer network", and that sentence ranks below 20th. Reranking with a local embedding model is the planned fix.
+- **BM25 only matches words.** If the deciding sentence is phrased differently from the claim, it may not reach the top 3. The CIFAR-10 claim in the sample report fails this way: the paper writes "10³-layer" and "worse than our 110-layer network", and that sentence ranks below 20th. I tried reranking with a local embedding model (nomic-embed-text-v1.5 in LM Studio), by passage and by best sentence, alone and fused with BM25. Every version did worse than BM25 alone (best passage first in 4 to 9 of 17 cases, against 13), and none brought the CIFAR sentence into the top 3. This one is still open.
 - **The eval is small.** It has 25 cases and one 8B model, and part of it was used for tuning. Treat the numbers as a sanity check.
 - **PARTIAL vs SUPPORTED is a judgment call.** Loosely worded summary claims sometimes get PARTIAL where a person would say SUPPORTED.
 - **Open access only.** Paywalled papers are checked against their abstract, which often gives UNVERIFIABLE.
