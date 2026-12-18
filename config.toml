@@ -27,7 +27,8 @@ prompt_suffix = "/no_think"
 use_llm = "auto"
 
 [resolve]
-# rapidfuzz token_set_ratio needed to accept a title match (0-100).
+# Title similarity (0-100) needed to accept a title match. Word order and a
+# dropped subtitle are tolerated.
 title_threshold = 90
 # Optional, free: https://www.semanticscholar.org/product/api#api-key-form
 # Without a key, Semantic Scholar's shared pool often answers HTTP 429 and is skipped.
