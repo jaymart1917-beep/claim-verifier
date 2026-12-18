@@ -70,6 +70,8 @@ def clean_pdf_text(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\x00", "")
     for lig, plain in LIGATURES.items():
         text = text.replace(lig, plain)
+    # Some PDFs (e.g. PLOS) emit ligatures as separate glyphs: "fi ndings", "fi eld".
+    text = re.sub(r"\b(ffi|ffl|fi|fl|ff) (?=[a-z]{2,})", r"\1", text)
     text = _LINE_HYPHEN_RE.sub(_join_hyphen, text)
     text = re.sub(r"[ \t]+\n", "\n", text)
     return text

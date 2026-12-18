@@ -17,12 +17,13 @@ from rapidfuzz import fuzz
 from .http import Http
 from .ingest import clean_pdf_text, split_references
 from .models import ResolveStatus, Source
+from .verbatim import contains
 
 MIN_FULL_TEXT = 4000      # chars; shorter "papers" are landing pages or paywall stubs
 MIN_WEB_TEXT = 300        # web pages cited directly can be short
 MAX_CANDIDATES = 5        # URLs tried per source
 MAX_PDF_BYTES = 40_000_000
-EXTRACT_VERSION = 2       # bump when text cleaning changes, to invalidate cached texts
+EXTRACT_VERSION = 3       # bump when text cleaning changes, to invalidate cached texts
 
 
 @dataclass
@@ -150,8 +151,13 @@ class Retriever:
                                    or self._html_title_matches(resp.body, resp.content_type, src.title)):
                 notes.append(f"{host}: document doesn't match the title")
                 continue
-            return SourceText("full_text", text if is_web else strip_bibliography(text),
-                              resp.final_url or url, notes)
+            if not is_web:
+                text = strip_bibliography(text)
+                # Accepted manuscripts and some PDFs lack the published abstract,
+                # which often states the headline numbers: put it first.
+                if src.abstract and not contains(text, src.abstract):
+                    text = f"Abstract: {normalise_text(src.abstract)}\n\n{text}"
+            return SourceText("full_text", text, resp.final_url or url, notes)
 
         if src.abstract:
             return SourceText("abstract_only", normalise_text(src.abstract), "abstract",

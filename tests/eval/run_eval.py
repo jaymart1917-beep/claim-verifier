@@ -1,6 +1,7 @@
 """Run the labelled eval set and print accuracy per verdict type.
 
     python tests/eval/run_eval.py --stage resolve   # existence + metadata flags (steps 1-3)
+    python tests/eval/run_eval.py --stage evidence  # is the labelled passage in the BM25 top 3?
     python tests/eval/run_eval.py --stage full      # final verdicts (needs steps 4-6)
 
 Each case in cases.jsonl is one claim plus the citation it was attributed to,
@@ -21,6 +22,7 @@ from claim_verifier.config import load_config
 from claim_verifier.http import Http
 from claim_verifier.models import Citation, ResolveStatus
 from claim_verifier.resolve import Resolver
+from claim_verifier.retrieve import Retriever
 
 HERE = Path(__file__).resolve().parent
 VERDICTS = ["SUPPORTED", "PARTIAL", "UNSUPPORTED", "CONTRADICTED", "FABRICATED", "UNVERIFIABLE"]
@@ -89,6 +91,38 @@ def report_resolve(rows: list[dict]) -> float:
     return correct / len(rows)
 
 
+# --- evidence stage ----------------------------------------------------------------
+def run_evidence(cases: list[dict], resolver: Resolver, retriever: Retriever) -> list[dict]:
+    from claim_verifier.evidence import rank
+    from claim_verifier.verbatim import contains
+
+    rows = []
+    for case in cases:
+        if not case.get("evidence"):
+            continue
+        text = retriever.retrieve(resolver.resolve(citation_of(case)))
+        passages = rank(case["claim"], text.text)
+        hit = next((i + 1 for i, p in enumerate(passages) if contains(p.text, case["evidence"])), None)
+        rows.append({"id": case["id"], "category": case["category"], "text_kind": text.kind,
+                     "in_text": contains(text.text, case["evidence"]), "rank": hit,
+                     "top": passages[0].text if passages else ""})
+    return rows
+
+
+def report_evidence(rows: list[dict]) -> float:
+    print(f"\n{'id':<4} {'category':<18} {'text':<14} {'in text':<8} {'rank in top 3'}")
+    for r in rows:
+        print(f"{r['id']:<4} {r['category']:<18} {r['text_kind']:<14} {'yes' if r['in_text'] else 'NO':<8} "
+              f"{r['rank'] or 'MISS'}")
+        if not r["rank"]:
+            print(f"     top passage: {r['top'][:160]}...")
+    hits = sum(bool(r["rank"]) for r in rows)
+    first = sum(r["rank"] == 1 for r in rows)
+    print(f"\nEvidence recall@3: {hits}/{len(rows)}  ({100 * hits / len(rows):.0f}%);  "
+          f"ranked first: {first}/{len(rows)}")
+    return hits / len(rows)
+
+
 # --- full stage --------------------------------------------------------------------
 def run_full(cases: list[dict], cfg) -> list[dict]:
     try:
@@ -131,7 +165,7 @@ def report_full(rows: list[dict]) -> float:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", choices=["resolve", "full"], default="full")
+    ap.add_argument("--stage", choices=["resolve", "evidence", "full"], default="full")
     ap.add_argument("--cases", default=str(HERE / "cases.jsonl"))
     ap.add_argument("--refresh", action="store_true", help="ignore the cache")
     ap.add_argument("--json", help="also write per-case results to this file")
@@ -146,6 +180,11 @@ def main(argv: list[str] | None = None) -> int:
         http = Http(cache, cfg.http_timeout, cfg.http_retries, cfg.http_min_interval, cfg.refresh)
         rows = run_resolve(cases, Resolver(http, cfg))
         report_resolve(rows)
+    elif args.stage == "evidence":
+        cache = Cache(cfg.cache_path)
+        http = Http(cache, cfg.http_timeout, cfg.http_retries, cfg.http_min_interval, cfg.refresh)
+        rows = run_evidence(cases, Resolver(http, cfg), Retriever(http))
+        report_evidence(rows)
     else:
         rows = run_full(cases, cfg)
         report_full(rows)

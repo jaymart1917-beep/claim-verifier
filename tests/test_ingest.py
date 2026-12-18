@@ -54,3 +54,7 @@ def test_unsupported_extension(tmp_path):
     f.write_text("x")
     with pytest.raises(ValueError):
         read_report(f)
+
+
+def test_split_ligatures_from_plos_pdfs_are_rejoined():
+    assert clean_pdf_text("research fi ndings in the fi eld") == "research findings in the field"

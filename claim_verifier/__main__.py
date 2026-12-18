@@ -7,7 +7,7 @@ import sys
 
 from . import __version__
 
-STAGES = ["ingest", "extract", "resolve", "retrieve", "full"]
+STAGES = ["ingest", "extract", "resolve", "retrieve", "evidence", "full"]
 
 
 def build_parser() -> argparse.ArgumentParser:

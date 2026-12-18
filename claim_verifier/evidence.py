@@ -1,0 +1,147 @@
+"""Step 5: find the passages of a source most likely to support or refute a claim.
+
+The source text is flattened to single spaces (the same form the verbatim
+quote check uses), split into sentences, grouped into overlapping windows of
+a few sentences, and ranked against the claim with BM25.
+"""
+
+from __future__ import annotations
+
+import re
+
+from rank_bm25 import BM25Okapi
+
+from .extract import SENT_SPLIT_RE, _protect
+from .models import Passage
+
+WINDOW = 4            # sentences per passage
+STRIDE = 2            # step between windows, so passages overlap by one sentence
+MAX_SENTENCE = 600    # chars; longer "sentences" (tables, equations) are cut up
+TOP_K = 3
+NUMBER_BONUS = 0.4    # x best BM25 score, per figure from the claim found in a passage
+
+_UNITS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+          "fifteen sixteen seventeen eighteen nineteen").split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_NUM_WORD_RE = re.compile(
+    rf"\b(?:({'|'.join(_TENS)})(?:[- ]({'|'.join(_UNITS[1:10])}))?|({'|'.join(_UNITS)}))\b", re.IGNORECASE)
+
+
+def words_to_digits(text: str) -> str:
+    """'Thirty-six percent' -> '36 percent', so it matches '36%'."""
+    def sub(m: re.Match) -> str:
+        if m.group(3):
+            return str(_UNITS.index(m.group(3).lower()))
+        value = 10 * (_TENS.index(m.group(1).lower()) + 2)
+        return str(value + (_UNITS.index(m.group(2).lower()) if m.group(2) else 0))
+    return _NUM_WORD_RE.sub(sub, text)
+
+STOPWORDS = set("""
+a an and are as at be been being by can could did do does for from had has have he her his i if in into is
+it its itself may might more most much must no not of on or our over shall she should so such than that the
+their them then there these they this those through to too under up us was we were what when where which while
+who whom why will with would you your also however thus therefore cited work paper study report authors author
+""".split())
+
+TOKEN_RE = re.compile(r"\d+(?:[.,]\d+)*%?|[a-z][a-z0-9\-]*", re.IGNORECASE)
+
+
+def flatten(text: str) -> str:
+    """Collapse every run of whitespace (including PDF line breaks) to one space."""
+    return " ".join(text.split())
+
+
+def _stem(word: str) -> str:
+    """Tiny suffix stripper: enough to match 'layers'/'layer', 'trained'/'training'."""
+    for suffix, repl in (("ies", "y"), ("ing", ""), ("ed", ""), ("es", ""), ("s", "")):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)] + repl
+    return word
+
+
+def tokenize(text: str) -> list[str]:
+    """Lowercased content words, lightly stemmed; numbers kept whole ('28.4', '80.5')."""
+    out = []
+    for tok in TOKEN_RE.findall(words_to_digits(text).lower()):
+        if tok[0].isdigit():
+            out.append(tok.rstrip("%").replace(",", ""))
+            continue
+        for part in tok.split("-"):          # 'english-to-german' -> english, german
+            if part and part not in STOPWORDS and len(part) > 1:
+                out.append(_stem(part))
+    return out
+
+
+def figures(text: str) -> set[str]:
+    """Standalone numbers ('28.4', '36%', 'thirty-six'), not parts of names
+    like 'CIFAR-10' or 'GPT-3'."""
+    return {t.rstrip("%").replace(",", "") for t in TOKEN_RE.findall(words_to_digits(text)) if t[0].isdigit()}
+
+
+def sentence_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of each sentence in `text` (already flattened)."""
+    protected = _protect(text)           # same length: abbreviation dots are masked
+    spans, start = [], 0
+    for m in SENT_SPLIT_RE.finditer(protected):
+        spans.append((start, m.start()))
+        start = m.end()
+    spans.append((start, len(text)))
+    out = []
+    for s, e in spans:
+        while e - s > MAX_SENTENCE:          # cut very long runs at a space
+            cut = text.rfind(" ", s, s + MAX_SENTENCE)
+            cut = cut if cut > s else s + MAX_SENTENCE
+            out.append((s, cut))
+            s = cut + 1
+        if text[s:e].strip():
+            out.append((s, e))
+    return out
+
+
+def chunk(text: str, window: int = WINDOW, stride: int = STRIDE) -> list[Passage]:
+    """Overlapping windows of sentences. Offsets index into flatten(text)."""
+    flat = flatten(text)
+    spans = sentence_spans(flat)
+    if not spans:
+        return []
+    passages = []
+    for i in range(0, max(1, len(spans) - window + stride), stride):
+        group = spans[i:i + window]
+        if not group:
+            break
+        s, e = group[0][0], group[-1][1]
+        passages.append(Passage(text=flat[s:e].strip(), score=0.0, start=s))
+        if i + window >= len(spans):
+            break
+    return passages
+
+
+def rank(claim: str, text: str, k: int = TOP_K) -> list[Passage]:
+    """Top-k passages for `claim`, best first, skipping heavy overlaps."""
+    passages = chunk(text)
+    if not passages:
+        return []
+    query = tokenize(claim)
+    corpus = [tokenize(p.text) for p in passages]
+    if not query or not any(corpus):
+        return passages[:k]
+    scores = list(BM25Okapi(corpus).get_scores(query))
+    # Exact figures are the strongest signal for factual claims: boost passages
+    # that contain the claim's numbers (a distorted number simply gets no boost).
+    numbers = figures(claim)
+    if numbers:
+        best = max(max(scores), 1e-9)
+        for i, p in enumerate(passages):
+            scores[i] += NUMBER_BONUS * best * min(2, len(numbers & figures(p.text)))
+    order = sorted(range(len(passages)), key=lambda i: scores[i], reverse=True)
+    chosen: list[Passage] = []
+    for i in order:
+        p = passages[i]
+        end = p.start + len(p.text)
+        overlaps = any(min(end, c.start + len(c.text)) - max(p.start, c.start) > 0.5 * len(p.text)
+                       for c in chosen)
+        if not overlaps:
+            chosen.append(Passage(text=p.text, score=round(float(scores[i]), 3), start=p.start))
+        if len(chosen) == k:
+            break
+    return chosen

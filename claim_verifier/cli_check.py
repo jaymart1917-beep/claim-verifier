@@ -14,6 +14,7 @@ from .http import Http
 from .llm import LLM
 from .models import ResolveStatus
 from .resolve import resolve_all
+from .evidence import rank
 from .retrieve import Retriever
 
 
@@ -114,6 +115,29 @@ def run_check(args) -> int:
             _p(f"[{key}] {t.kind:<13} {len(t.text):>7,} chars  {origin}")
             for n in t.notes:
                 _p(f"      - {n}")
+        _p(f"\ndone in {time.perf_counter() - t0:.1f}s")
+        return 0
+
+    t3 = time.perf_counter()
+    evidence = {}
+    for cl in ex.claims:
+        for key in cl.citation_keys:
+            if texts.get(key) and texts[key].text:
+                evidence[(cl.id, key)] = rank(cl.text, texts[key].text)
+    _p(f"[5/7 evidence] ranked passages for {len(evidence)} claim-source pairs "
+       f"in {time.perf_counter() - t3:.1f}s")
+    if args.stage == "evidence":
+        _p("\n--- top passage per claim and source ---")
+        for cl in ex.claims:
+            _p(f"\n{cl.id:>3}. {cl.text}")
+            for key in cl.citation_keys:
+                passages = evidence.get((cl.id, key))
+                if not passages:
+                    _p(f"     [{key}] (no text: {texts[key].kind})")
+                    continue
+                top = passages[0]
+                snippet = top.text if len(top.text) < 260 else top.text[:257] + "..."
+                _p(f"     [{key}] {texts[key].kind}, score {top.score:.1f}: {snippet}")
         _p(f"\ndone in {time.perf_counter() - t0:.1f}s")
         return 0
 

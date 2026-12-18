@@ -115,3 +115,11 @@ def test_helpers():
     assert not matches_title("Something else entirely", TITLE)
     text = "Intro text. " * 50 + "\nReferences\n[1] A cited work."
     assert "A cited work" not in strip_bibliography(text)
+
+
+def test_abstract_is_prepended_when_manuscript_lacks_it():
+    pdf = make_pdf(f"{TITLE}\n\n{BODY}")
+    http = FakeHttp({"https://repo.example/m.pdf": (200, pdf, "application/pdf")})
+    abstract = "Thirty-six percent of replications had statistically significant results."
+    t = Retriever(http).retrieve(source(oa_urls=["https://repo.example/m.pdf"], abstract=abstract))
+    assert t.kind == "full_text" and t.text.startswith("Abstract: Thirty-six percent")
