@@ -20,6 +20,7 @@ class Config:
     llm_model: str = "local-model"
     llm_temperature: float = 0.0
     llm_timeout: float = 180
+    llm_prompt_suffix: str = ""
     extract_use_llm: str = "auto"  # auto | always | never
     title_threshold: float = 90
     s2_api_key: str = ""
@@ -68,6 +69,7 @@ def load_config(path: str | Path | None = None, **overrides) -> Config:
         llm_model=l.get("model", "local-model"),
         llm_temperature=l.get("temperature", 0.0),
         llm_timeout=l.get("timeout", 180),
+        llm_prompt_suffix=l.get("prompt_suffix", ""),
         extract_use_llm=e.get("use_llm", "auto"),
         title_threshold=r.get("title_threshold", 90),
         s2_api_key=r.get("semantic_scholar_api_key", ""),

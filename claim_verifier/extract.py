@@ -39,6 +39,7 @@ AY_PART_RE = re.compile(
     r"(?:\s+et al\.?|\s+(?:and|&)\s+[A-Z][A-Za-z'\-]+)?,?\s+(\d{4})[a-z]?\s*$"
 )
 
+NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
 ABBREVIATIONS = ["et al.", "e.g.", "i.e.", "Fig.", "fig.", "vs.", "Dr.", "approx.", "No.",
                  "cf.", "Eq.", "eq.", "Ref.", "Sec.", "Ch.", "Vol.", "pp.", "St.", "Mr.", "Ms."]
 SENT_SPLIT_RE = re.compile(r"(?<=[.!?])[\"”’)]?\s+(?=[A-Z0-9\[(\"“*])")
@@ -421,6 +422,15 @@ ATOMIZE_SCHEMA = {
 }
 
 
+def _strip_llm_markers(text: str) -> str:
+    """LLMs sometimes copy citation markers into the claim. A leading marker is
+    the subject ("[1] introduced X"), so name it; others are just removed."""
+    text = text.strip()
+    text = re.sub(r"^(?:\*\*)?\[[\w:.,\s/-]+\](?:\*\*)?\s+(?=[a-z])", "The cited work ", text)
+    text = re.sub(r"\s*(?:\*\*)?\[\d+(?:\s*[,–-]\s*\d+)*\](?:\*\*)?", "", text)
+    return text.strip()
+
+
 def llm_atomize(llm, sentence: str, keys: list[str], context: str = "") -> list[tuple[str, list[str]]] | None:
     """Ask the LLM to split one sentence. Returns None if the answer is unusable."""
     user = (f"Section: {context or '(none)'}\n"
@@ -433,13 +443,19 @@ def llm_atomize(llm, sentence: str, keys: list[str], context: str = "") -> list[
         return None
     out = []
     for item in (data or {}).get("claims", []):
-        text = str(item.get("text", "")).strip()
+        text = _strip_llm_markers(str(item.get("text", "")))
         cites = [str(c).strip("[] ") for c in item.get("citations", [])]
         cites = [c for c in cites if c in keys]  # the LLM may not invent citations
         if text and cites:
             out.append((_clean_claim(text), list(dict.fromkeys(cites))))
     covered = {k for _, ks in out for k in ks}
-    return out if out and covered == set(keys) else None
+    if not out or covered != set(keys):
+        return None
+    # Every number in a claim must come from the sentence: the LLM may not alter figures.
+    allowed = set(NUMBER_RE.findall(NUM_MARKER_RE.sub(" ", sentence)))
+    if any(n not in allowed for text, _ in out for n in NUMBER_RE.findall(text)):
+        return None
+    return out
 
 
 # =============================================================================

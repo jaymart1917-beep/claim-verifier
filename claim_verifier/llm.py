@@ -54,6 +54,8 @@ class LLM:
                   max_tokens: int = 1200) -> dict:
         """Chat completion that must return a JSON object matching `schema`."""
         model = self.model
+        if self.cfg.llm_prompt_suffix:
+            user = f"{user}\n\n{self.cfg.llm_prompt_suffix}"
         request = {"model": model, "system": system, "user": user, "schema": schema,
                    "temperature": self.cfg.llm_temperature}
         key = make_key("llm", request)

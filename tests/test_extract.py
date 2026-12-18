@@ -125,3 +125,18 @@ def test_llm_atomize_rejects_invented_or_dropped_citations():
     # citation 3 is invented and citation 2 is dropped -> fall back to deterministic
     assert llm_atomize(FakeLLM({"claims": [{"text": "A", "citations": ["1", "3"]}]}),
                        "A [1] B [2].", ["1", "2"]) is None
+
+
+def test_llm_markers_left_in_claim_text_are_cleaned():
+    out = llm_atomize(FakeLLM({"claims": [{"text": "[1] introduced the Transformer", "citations": ["1"]},
+                                          {"text": "BERT scored 80.5 [2].", "citations": ["2"]}]}),
+                      "[1] introduced the Transformer and BERT scored 80.5 [2].", ["1", "2"])
+    assert out == [("The cited work introduced the Transformer.", ["1"]), ("BERT scored 80.5.", ["2"])]
+
+
+def test_llm_atomize_rejects_changed_numbers():
+    sentence = "The Transformer reached 28.4 BLEU on WMT 2014 [1]."
+    bad = FakeLLM({"claims": [{"text": "The Transformer reached 28.5 BLEU on WMT 2014", "citations": ["1"]}]})
+    good = FakeLLM({"claims": [{"text": "The Transformer reached 28.4 BLEU on WMT 2014", "citations": ["1"]}]})
+    assert llm_atomize(bad, sentence, ["1"]) is None
+    assert llm_atomize(good, sentence, ["1"]) == [("The Transformer reached 28.4 BLEU on WMT 2014.", ["1"])]
