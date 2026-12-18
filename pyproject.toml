@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claim-verifier"
+version = "0.1.0"
+description = "Check whether an AI-written report's claims are supported by the sources it cites."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+  "requests>=2.31",
+  "rapidfuzz>=3.6",
+  "rank-bm25>=0.2.2",
+  "trafilatura>=1.8",
+  "pypdf>=4.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "fpdf2>=2.7"]
+
+[project.scripts]
+claim-verifier = "claim_verifier.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["claim_verifier*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

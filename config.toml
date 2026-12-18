@@ -1,0 +1,32 @@
+# claim-verifier defaults. Put personal overrides (like your email) in
+# config.local.toml, which is gitignored and merged on top of this file.
+
+[general]
+# Sent to Unpaywall (required) and to Crossref/OpenAlex (polite pool).
+contact_email = ""
+cache_path = ".cache/claim_verifier.sqlite"
+
+[http]
+timeout = 25
+retries = 3
+# Minimum seconds between requests to the same host.
+min_interval = 1.0
+
+[llm]
+base_url = "http://localhost:1234/v1"
+model = "local-model"
+temperature = 0.0
+timeout = 180
+
+[extract]
+# "auto": use the LLM to split compound sentences when LM Studio is reachable.
+# "always" / "never" force it on or off.
+use_llm = "auto"
+
+[resolve]
+# rapidfuzz token_set_ratio needed to accept a title match (0-100).
+title_threshold = 90
+# Optional, free: https://www.semanticscholar.org/product/api#api-key-form
+# Without a key, Semantic Scholar's shared pool often answers HTTP 429 and is skipped.
+# Put the key in config.local.toml, not here.
+semantic_scholar_api_key = ""
