@@ -1,0 +1,8 @@
+How do residual connections help deep networks?
+
+Residual networks with a depth of up to 152 layers were evaluated on ImageNet [1]. The Transformer reached 28.4 BLEU on the WMT 2014 English-to-German translation task (Vaswani et al., 2017). Most published research findings may be false [3].
+
+Sources:
+[1] He, K., Zhang, X., Ren, S., Sun, J. (2016). "Deep Residual Learning for Image Recognition." CVPR. https://doi.org/10.1109/cvpr.2016.90
+[2] Vaswani, A., Shazeer, N., Parmar, N. et al. (2017). "Attention Is All You Need." NeurIPS. arXiv:1706.03762
+[3] Ioannidis, J. P. A. (2005). "Why Most Published Research Findings Are False." PLoS Medicine 2(8): e124. doi:10.1371/journal.pmed.0020124
