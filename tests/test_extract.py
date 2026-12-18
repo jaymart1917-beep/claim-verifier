@@ -140,3 +140,11 @@ def test_llm_atomize_rejects_changed_numbers():
     good = FakeLLM({"claims": [{"text": "The Transformer reached 28.4 BLEU on WMT 2014", "citations": ["1"]}]})
     assert llm_atomize(bad, sentence, ["1"]) is None
     assert llm_atomize(good, sentence, ["1"]) == [("The Transformer reached 28.4 BLEU on WMT 2014.", ["1"])]
+
+
+def test_claims_keep_original_sentence_with_normalised_markers():
+    ex = extract(read_report(ROOT / "examples" / "sample_report.md"))
+    gpt3 = next(c for c in ex.claims if c.citation_keys == ["7"] and "175 billion" in c.text)
+    assert gpt3.sentence == "GPT-3 has 175 billion parameters and was evaluated in the few-shot setting [7]."
+    first = next(c for c in ex.claims if c.citation_keys == ["3"])
+    assert first.sentence.startswith("Two architectural ideas did most of the work") and "[3]" in first.sentence

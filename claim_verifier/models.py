@@ -40,7 +40,8 @@ class Citation:
 class Claim:
     id: int
     text: str                     # the atomic claim
-    sentence: str                 # the sentence it came from
+    sentence: str                 # the report's original sentence, markers as [key];
+                                  # the judge sees it so it rules on what was actually said
     citation_keys: list[str]
     section: str = ""
 

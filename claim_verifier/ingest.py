@@ -51,9 +51,26 @@ def pdf_to_text(data_or_path) -> str:
     return clean_pdf_text("\n\n".join(pages))
 
 
+LIGATURES = {"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl",
+             "\ufb05": "st", "\ufb06": "st"}
+_LINE_HYPHEN_RE = re.compile(r"(\S+)-\n(\S+)")
+
+
+def _join_hyphen(m: re.Match) -> str:
+    """'consoli-\ndation' -> 'consolidation', but keep real compounds:
+    'English-\nto-German', 'Transformer-\nbased', 'COVID-\n19'."""
+    before, after = m.group(1), m.group(2)
+    last = re.split(r"[-/]", before)[-1]
+    keep = ("-" in after or last[:1].isupper() or last[-1:].isdigit() or after[:1].isdigit()
+            or not last[-1:].isalpha() or not after[:1].isalpha())
+    return f"{before}-{after}" if keep else f"{before}{after}"
+
+
 def clean_pdf_text(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\x00", "")
-    text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)   # "consoli-\ndation" -> "consolidation"
+    for lig, plain in LIGATURES.items():
+        text = text.replace(lig, plain)
+    text = _LINE_HYPHEN_RE.sub(_join_hyphen, text)
     text = re.sub(r"[ \t]+\n", "\n", text)
     return text
 

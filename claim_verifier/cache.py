@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS http (
     body BLOB,
     fetched_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS kv (
+    ns TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (ns, key)
+);
 CREATE TABLE IF NOT EXISTS llm (
     key TEXT PRIMARY KEY,
     model TEXT NOT NULL,
@@ -79,6 +86,15 @@ class Cache:
             "INSERT OR REPLACE INTO llm VALUES (?, ?, ?, ?, ?)",
             (key, model, request, response, time.time()),
         )
+        self.conn.commit()
+
+    # --- derived values (e.g. text extracted from a PDF) ---------------------
+    def get_kv(self, ns: str, key: str) -> str | None:
+        row = self.conn.execute("SELECT value FROM kv WHERE ns = ? AND key = ?", (ns, key)).fetchone()
+        return row[0] if row else None
+
+    def put_kv(self, ns: str, key: str, value: str) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO kv VALUES (?, ?, ?, ?)", (ns, key, value, time.time()))
         self.conn.commit()
 
     def close(self) -> None:

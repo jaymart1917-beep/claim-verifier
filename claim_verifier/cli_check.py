@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
+from collections import Counter
 
 from .cache import Cache
 from .config import load_config
@@ -13,6 +14,7 @@ from .http import Http
 from .llm import LLM
 from .models import ResolveStatus
 from .resolve import resolve_all
+from .retrieve import Retriever
 
 
 def _print_sources(citations, sources) -> None:
@@ -94,6 +96,24 @@ def run_check(args) -> int:
        f"(cache: {cache.hits} hits, {cache.misses} misses)")
     if args.stage == "resolve":
         _print_sources(ex.citations, sources)
+        _p(f"\ndone in {time.perf_counter() - t0:.1f}s")
+        return 0
+
+    retriever = Retriever(http)
+    texts = {}
+    t2 = time.perf_counter()
+    for key in [k for k in ex.citations if k in sources]:
+        texts[key] = retriever.retrieve(sources[key])
+    kinds = Counter(t.kind for t in texts.values())
+    _p(f"[4/7 retrieve] full text {kinds['full_text']}, abstract only {kinds['abstract_only']}, "
+       f"none {kinds['none']} in {time.perf_counter() - t2:.1f}s")
+    if args.stage == "retrieve":
+        _p("\n--- source texts ---")
+        for key, t in texts.items():
+            origin = t.origin if len(t.origin) < 70 else t.origin[:67] + "..."
+            _p(f"[{key}] {t.kind:<13} {len(t.text):>7,} chars  {origin}")
+            for n in t.notes:
+                _p(f"      - {n}")
         _p(f"\ndone in {time.perf_counter() - t0:.1f}s")
         return 0
 

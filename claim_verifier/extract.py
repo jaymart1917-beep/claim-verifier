@@ -483,7 +483,7 @@ def extract(doc: Document, llm=None) -> Extraction:
             if pieces is None:
                 pieces = deterministic_claims(sentence, markers)
             for text, cites in pieces:
-                claims.append(Claim(id=len(claims) + 1, text=text, sentence=_clean_claim(sentence),
+                claims.append(Claim(id=len(claims) + 1, text=text, sentence=_clean_claim(_with_key_markers(sentence, markers)),
                                     citation_keys=cites, section=section))
 
     cited = {k for c in claims for k in c.citation_keys}

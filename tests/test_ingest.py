@@ -38,8 +38,15 @@ def test_no_reference_section():
     assert refs == "" and body == "just text [1]"
 
 
-def test_pdf_dehyphenation():
-    assert clean_pdf_text("memory consoli-\ndation") == "memory consolidation"
+@pytest.mark.parametrize("raw,clean", [
+    ("memory consoli-\ndation", "memory consolidation"),
+    ("WMT 2014 English-\nto-German task", "WMT 2014 English-to-German task"),
+    ("a Transformer-\nbased model", "a Transformer-based model"),
+    ("COVID-\n19 cases", "COVID-19 cases"),
+    ("statistically signi\ufb01cant", "statistically significant"),
+])
+def test_pdf_text_cleanup(raw, clean):
+    assert clean_pdf_text(raw) == clean
 
 
 def test_unsupported_extension(tmp_path):

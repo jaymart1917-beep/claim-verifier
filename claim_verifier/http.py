@@ -16,7 +16,7 @@ import requests
 from .cache import Cache, make_key
 
 USER_AGENT = "claim-verifier/0.1 (local research-report checker)"
-CACHEABLE = {404, 410}  # plus every 2xx
+CACHEABLE = {401, 403, 404, 410, 451}  # plus every 2xx (paywalls/blocks are stable too)
 # Personal values that must not shape cache keys (so the cache is portable).
 KEY_EXCLUDED_PARAMS = {"mailto", "email"}
 # Hosts that ask for slower request rates than the default.
