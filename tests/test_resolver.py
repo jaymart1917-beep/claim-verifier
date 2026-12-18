@@ -157,3 +157,25 @@ def test_web_page_citation():
     assert src.status == ResolveStatus.FOUND and src.title == "A Page"
     gone = resolver([]).resolve(Citation(key="url:https://example.org/gone", url="https://example.org/gone"))
     assert gone.status == ResolveStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize("cited,found,ok", [
+    ("NeurIPS", "Advances in Neural Information Processing Systems 30", True),
+    ("NAACL", "Proceedings of the 2019 Conference of the North American Chapter of the "
+              "Association for Computational Linguistics", True),
+    ("PLoS Medicine", "PLOS Medicine", True),
+    ("Nature", "Journal of Cognitive Neuroscience", False),
+])
+def test_venue_matching_handles_acronyms(cited, found, ok):
+    from claim_verifier.resolve import venue_matches
+    assert venue_matches(cited, found) is ok
+
+
+def test_preprint_only_record_does_not_flag_venue():
+    feed = ("<feed xmlns='http://www.w3.org/2005/Atom'><entry><id>http://arxiv.org/abs/2005.14165v4</id>"
+            "<title>Language Models are Few-Shot Learners</title><published>2020-05-28T00:00:00Z</published>"
+            "<author><name>Tom B. Brown</name></author><summary>GPT-3.</summary></entry></feed>")
+    r = resolver([("export.arxiv.org", None, 200, feed)])
+    src = r.resolve(Citation(key="7", title="Language Models are Few-Shot Learners", authors=["Brown"],
+                             year=2020, venue="Neural Information Processing Systems", arxiv_id="2005.14165"))
+    assert src.status == ResolveStatus.FOUND and src.mismatches == []

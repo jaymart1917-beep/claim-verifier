@@ -59,6 +59,32 @@ def _surname_in(surname: str, full_names: list[str]) -> bool:
     return False
 
 
+PREPRINT_RE = re.compile(r"arxiv|biorxiv|medrxiv|ssrn|zenodo|preprint|research square|openreview",
+                         re.IGNORECASE)
+VENUE_ALIASES = {
+    "neurips": "neural information processing systems", "nips": "neural information processing systems",
+    "icml": "international conference on machine learning",
+    "iclr": "international conference on learning representations",
+    "cvpr": "computer vision and pattern recognition", "iccv": "international conference on computer vision",
+    "eccv": "european conference on computer vision",
+    "acl": "association for computational linguistics",
+    "naacl": "north american chapter of the association for computational linguistics",
+    "emnlp": "empirical methods in natural language processing",
+    "aaai": "aaai conference on artificial intelligence", "kdd": "knowledge discovery and data mining",
+    "pnas": "proceedings of the national academy of sciences", "jmlr": "journal of machine learning research",
+}
+
+
+def _expand_venue(v: str) -> str:
+    words = fold(v).split()
+    return " ".join(VENUE_ALIASES.get(w, w) for w in words)
+
+
+def venue_matches(cited: str, found: str) -> bool:
+    a, b = _expand_venue(cited), _expand_venue(found)
+    return bool(a and b) and (fuzz.partial_ratio(a, b) >= 60 or fuzz.token_set_ratio(a, b) >= 80)
+
+
 # --- resolver -----------------------------------------------------------------
 class Resolver:
     def __init__(self, http: Http, cfg: Config):
@@ -229,9 +255,10 @@ class Resolver:
             elif not _surname_in(c.authors[0], src.authors[:1]):
                 sev = "minor" if _surname_in(c.authors[0], src.authors) else "major"
                 out.append(Mismatch("first author", c.authors[0], src.authors[0], sev))
-        venues = [r.venue for r in records if r.venue]
-        if c.venue and venues and not re.search(r"arxiv|preprint", c.venue, re.IGNORECASE):
-            if max(fuzz.partial_ratio(fold(c.venue), fold(v)) for v in venues) < 60:
+        # Preprint servers say nothing about where a paper was published.
+        venues = [r.venue for r in records if r.venue and not PREPRINT_RE.search(r.venue)]
+        if c.venue and venues and not PREPRINT_RE.search(c.venue):
+            if not any(venue_matches(c.venue, v) for v in venues):
                 out.append(Mismatch("venue", c.venue, venues[0], "minor"))
         if c.title and score < self.threshold and src.matched_via.endswith(("doi", "arxiv", "semantic")):
             out.append(Mismatch("title", c.title, src.title, "minor"))
