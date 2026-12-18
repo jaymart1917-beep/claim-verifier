@@ -1,0 +1,91 @@
+"""Report writer tests: content, escaping, links, quote highlighting."""
+
+from pathlib import Path
+
+from claim_verifier.extract import Extraction
+from claim_verifier.models import (Citation, Claim, ClaimResult, Mismatch, Passage, ResolveStatus,
+                                   Source, Verdict)
+from claim_verifier.pipeline import VerificationResult
+from claim_verifier.report import quote_spans, render_html, render_markdown, source_url, write_reports
+from claim_verifier.retrieve import SourceText
+
+PASSAGE = "Some context first. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German task. More text."
+QUOTE = "Our model achieves 28.4 BLEU on the WMT 2014 English-to-German task."
+
+
+def make_result() -> VerificationResult:
+    found = Source("1", ResolveStatus.FOUND, title="Attention Is All You Need", year=2017,
+                   arxiv_id="1706.03762", mismatches=[Mismatch("year", "2018", "2017")])
+    missing = Source("2", ResolveStatus.NOT_FOUND)
+    evil = Source("3", ResolveStatus.FOUND, title="<script>alert(1)</script> | Paper",
+                  url="javascript:alert(1)")
+    c1 = Claim(1, "The Transformer got 28.4 BLEU.", "It got 28.4 BLEU [1].", ["1"])
+    c2 = Claim(2, "Sleep loss cuts memory by 40%.", "Sleep loss cuts memory by 40% [2].", ["2"])
+    c3 = Claim(3, "A | pipe and <b>tag</b> claim.", "A | pipe and <b>tag</b> claim [3].", ["3"])
+    results = [
+        ClaimResult(c1, "1", found, Verdict.SUPPORTED, "Matches.", QUOTE, "full_text",
+                    [Passage(PASSAGE, 9.0)], ["minor year mismatch: cited 2018, found 2017"]),
+        ClaimResult(c2, "2", missing, Verdict.FABRICATED, "The cited source could not be found."),
+        ClaimResult(c3, "3", evil, None, "", "", "full_text", [], ["not judged: LM Studio not reachable"]),
+    ]
+    citations = {"1": Citation("1", title="Attention Is All You Need", authors=["Vaswani"], year=2018),
+                 "2": Citation("2", title="Sleep and Memory", authors=["Hartmann"], year=2021),
+                 "3": Citation("3", title="Evil")}
+    texts = {"1": SourceText("full_text", PASSAGE, "https://arxiv.org/pdf/1706.03762"),
+             "2": SourceText("none"), "3": SourceText("full_text", "x", "javascript:alert(2)")}
+    return VerificationResult(Path("my_report.md"), Extraction(citations, [c1, c2, c3]), results,
+                              {"1": found, "2": missing, "3": evil}, texts, model="qwen/qwen3-8b")
+
+
+def test_markdown_has_score_table_details_and_sources():
+    md = render_markdown(make_result())
+    assert "**50.0% of judged claims supported** (1 of 2 judged; 3 claims in total)" in md
+    assert "| [1](#claim-1) | ✓ **SUPPORTED** | The Transformer got 28.4 BLEU. | [1] supported |" in md
+    assert "| [3](#claim-3) | – **NOT JUDGED** |" in md
+    assert f"Quote from the source: “{QUOTE}”" in md
+    assert "[Attention Is All You Need](https://arxiv.org/abs/1706.03762) (2017)" in md
+    assert "year: cited 2018, found 2017" in md
+    assert "judge model: qwen/qwen3-8b" in md
+
+
+def test_markdown_escapes_pipes_and_html():
+    md = render_markdown(make_result())
+    assert "A \\| pipe and &lt;b>tag&lt;/b> claim." in md
+    assert "<script>" not in md
+
+
+def test_html_escapes_everything_from_reports_and_papers():
+    page = render_html(make_result())
+    assert "<script>alert" not in page and "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert "<b>tag</b>" not in page and "&lt;b&gt;tag&lt;/b&gt;" in page
+    assert "javascript:" not in page          # unsafe links are dropped, not rendered
+
+
+def test_html_score_chips_filter_and_highlight():
+    page = render_html(make_result())
+    assert '<div class="score">50.0%' in page
+    assert 'data-v="SUPPORTED"' in page and 'data-v="FABRICATED"' in page and 'data-v="NOT JUDGED"' in page
+    assert f"<mark>{QUOTE}</mark>" in page
+    assert 'href="https://arxiv.org/abs/1706.03762"' in page
+    assert page.count('class="claim ') == 3
+
+
+def test_quote_spans_handle_whitespace_case_and_ellipsis():
+    text = "Alpha beta gamma delta.  Epsilon\nzeta eta theta iota."
+    assert quote_spans(text, "alpha beta gamma delta") == [(0, 22)]
+    assert len(quote_spans(text, "Alpha beta gamma ... zeta eta theta")) == 2
+    assert quote_spans(text, "zeta eta theta ... alpha beta gamma") == []   # wrong order
+    assert quote_spans(text, "") == []
+
+
+def test_source_url_prefers_doi_then_arxiv():
+    assert source_url(Source("1", ResolveStatus.FOUND, doi="10.1/x", arxiv_id="1")) == "https://doi.org/10.1/x"
+    assert source_url(Source("1", ResolveStatus.FOUND, arxiv_id="1706.03762")) == "https://arxiv.org/abs/1706.03762"
+    assert source_url(None, "https://example.org") == "https://example.org"
+
+
+def test_write_reports_creates_both_files(tmp_path):
+    md_path, html_path = write_reports(make_result(), tmp_path / "out")
+    assert md_path.name == "my_report-verification.md" and html_path.name == "my_report-verification.html"
+    assert md_path.read_text(encoding="utf-8").startswith("# Claim verification: my_report.md")
+    assert html_path.read_text(encoding="utf-8").startswith("<!DOCTYPE html>")

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from .cache import Cache
@@ -98,6 +99,8 @@ class VerificationResult:
     sources: dict[str, Source]
     texts: dict[str, SourceText]
     warnings: list[str] = field(default_factory=list)
+    model: str = ""                                 # judge model, "" if nothing was judged
+    generated: datetime | None = None
     md_path: Path | None = None
     html_path: Path | None = None
 
@@ -148,8 +151,15 @@ def verify(report_path, out_dir=None, config: Config | str | None = None, use_ll
             r = results[-1]
             say(f"claim {claim.id} [{key}]: {r.verdict.value if r.verdict else 'not judged'}")
 
-    out = VerificationResult(Path(report_path), ex, results, ctx.sources, ctx.texts, list(ex.warnings))
+    out = VerificationResult(Path(report_path), ex, results, ctx.sources, ctx.texts, list(ex.warnings),
+                             model=ctx.llm.model if ctx.llm and any(r.verdict for r in results) else "",
+                             generated=datetime.now())
+    unjudged = sum(out.claim_verdict(c) is None for c in out.claims)
+    if unjudged:
+        out.warnings.insert(0, f"{unjudged} of {len(out.claims)} claims were not judged because the LLM "
+                               f"was not used or not reachable; the score covers only the other "
+                               f"{len(out.claims) - unjudged}.")
     if out_dir is not None:
-        from .report import write_reports  # step 7
+        from .report import write_reports
         out.md_path, out.html_path = write_reports(out, Path(out_dir))
     return out

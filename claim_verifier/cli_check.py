@@ -39,15 +39,30 @@ def _p(*a) -> None:
     print(*a, flush=True)
 
 
-def _run_judge(args, cfg, t0) -> int:
+def _run_judge(args, cfg, t0, write: bool = False) -> int:
+    """--stage judge prints every verdict in full; --stage full (the default)
+    prints one line per claim and writes the Markdown and HTML reports."""
     from .pipeline import verify
 
     try:
-        res = verify(args.report, out_dir=None, config=cfg, use_llm=not args.no_llm,
-                     progress=lambda m: _p(f"  {m}"))
+        res = verify(args.report, out_dir=args.out if write else None, config=cfg,
+                     use_llm=not args.no_llm, progress=None if write else (lambda m: _p(f"  {m}")))
     except (FileNotFoundError, ValueError, RuntimeError) as e:
         _p(f"error: {e}")
         return 2
+    if write:
+        for c in res.claims:
+            v = res.claim_verdict(c)
+            text = c.text if len(c.text) < 90 else c.text[:87] + "..."
+            _p(f"{c.id:>3}. {(v.value if v else 'NOT JUDGED'):<13} {text}")
+        counts = Counter(res.claim_verdict(c).value if res.claim_verdict(c) else "NOT JUDGED" for c in res.claims)
+        _p(f"\n{len(res.claims)} claims: " + ", ".join(f"{k} {n}" for k, n in counts.most_common()))
+        _p(f"score: {res.score}% supported" if res.score is not None else "score: n/a (nothing judged)")
+        for w in res.warnings:
+            _p(f"warning: {w}")
+        _p(f"[7/7 report] {res.md_path}\n              {res.html_path}")
+        _p(f"done in {time.perf_counter() - t0:.1f}s")
+        return 0
     _p("\n--- verdicts ---")
     for r in res.results:
         v = r.verdict.value if r.verdict else "NOT JUDGED"
@@ -71,8 +86,8 @@ def run_check(args) -> int:
     if args.no_llm:
         cfg.extract_use_llm = "never"
     t0 = time.perf_counter()
-    if args.stage == "judge":
-        return _run_judge(args, cfg, t0)
+    if args.stage in ("judge", "full"):
+        return _run_judge(args, cfg, t0, write=args.stage == "full")
 
     try:
         doc = read_report(args.report)
@@ -170,9 +185,7 @@ def run_check(args) -> int:
         _p(f"\ndone in {time.perf_counter() - t0:.1f}s")
         return 0
 
-    _p(f"stage {args.stage!r} is not built yet")
-    _p(f"done in {time.perf_counter() - t0:.1f}s")
-    return 0 if args.stage == "ingest" else 1
+    return 1  # unreachable: every stage returns above
 
 
 if __name__ == "__main__":
