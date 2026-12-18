@@ -1,0 +1,166 @@
+"""Judge tests with a scripted LLM (no server needed)."""
+
+from pathlib import Path
+
+import pytest
+
+from claim_verifier.extract import Extraction
+from claim_verifier.judge import judge, number_conflict, precheck
+from claim_verifier.models import Claim, ClaimResult, Passage, ResolveStatus, Source, Verdict
+from claim_verifier.pipeline import VerificationResult
+
+SOURCE_TEXT = ("Our model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task, "
+               "improving over the existing best results by over 2 BLEU. The method is straightforward "
+               "to implement and has little memory requirements.")
+PASSAGES = [Passage(text=SOURCE_TEXT, score=10.0)]
+SRC = Source(citation_key="1", status=ResolveStatus.FOUND, title="Attention Is All You Need",
+             authors=["Ashish Vaswani"], year=2017)
+
+
+class ScriptedLLM:
+    """Returns the queued replies in order and records every prompt."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.prompts = []
+
+    def chat_json(self, system, user, schema, name="", max_tokens=0):
+        self.prompts.append((name, user))
+        return self.replies.pop(0)
+
+
+def claim(text="The Transformer reached 28.4 BLEU on WMT 2014 English-to-German.", sentence=None):
+    return Claim(id=1, text=text, sentence=sentence or f"{text} [1]", citation_keys=["1"])
+
+
+def run(llm, c=None, kind="full_text", passages=PASSAGES):
+    return judge(llm, c or claim(), "1", SRC, kind, passages, SOURCE_TEXT)
+
+
+GOOD_QUOTE = "Our model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task"
+
+
+# --- verdicts decided by code ---------------------------------------------------------
+@pytest.mark.parametrize("status,kind,expected", [
+    (ResolveStatus.NOT_FOUND, "none", Verdict.FABRICATED),
+    (ResolveStatus.LOOKUP_FAILED, "none", Verdict.UNVERIFIABLE),
+    (ResolveStatus.AMBIGUOUS, "none", Verdict.UNVERIFIABLE),
+    (ResolveStatus.FOUND, "none", Verdict.UNVERIFIABLE),
+])
+def test_precheck_decides_without_llm(status, kind, expected):
+    assert precheck(Source(citation_key="1", status=status), kind).verdict == expected
+
+
+def test_precheck_passes_found_sources_with_text():
+    assert precheck(SRC, "full_text") is None
+
+
+# --- verbatim enforcement ----------------------------------------------------------------
+def test_supported_with_verbatim_quote():
+    j = run(ScriptedLLM({"verdict": "SUPPORTED", "reason": "Matches.", "quote": GOOD_QUOTE}))
+    assert j.verdict == Verdict.SUPPORTED and j.quote == GOOD_QUOTE and j.flags == []
+
+
+def test_hallucinated_quote_twice_becomes_unverifiable():
+    fake = {"verdict": "SUPPORTED", "reason": "x", "quote": "The Transformer set a record of 28.4 BLEU points"}
+    llm = ScriptedLLM(fake, fake)
+    j = run(llm)
+    assert j.verdict == Verdict.UNVERIFIABLE
+    assert any("quote not found verbatim" in f for f in j.flags)
+    assert len(llm.prompts) == 2 and "failed the check" in llm.prompts[1][1]
+
+
+def test_retry_with_good_quote_keeps_verdict():
+    llm = ScriptedLLM({"verdict": "SUPPORTED", "reason": "x", "quote": "an invented sentence that is not there"},
+                      {"verdict": "SUPPORTED", "reason": "x", "quote": GOOD_QUOTE})
+    j = run(llm)
+    assert j.verdict == Verdict.SUPPORTED and any("retried" in f for f in j.flags)
+
+
+def test_near_copy_quote_is_snapped_to_source_text():
+    llm = ScriptedLLM({"verdict": "SUPPORTED", "reason": "x",
+                       "quote": "Adam is straightforward to implement and has little memory requirements."})
+    j = run(llm, claim("Adam has little memory requirements."))
+    assert j.verdict == Verdict.SUPPORTED
+    assert j.quote in SOURCE_TEXT and "has little memory requirements" in j.quote
+    assert "quote corrected to the exact source text" in j.flags and len(llm.prompts) == 1
+
+
+def test_quoting_the_report_gets_specific_retry_feedback():
+    c = claim("Self-attention replaced recurrence.", "Self-attention replaced recurrence in sequence models [1].")
+    llm = ScriptedLLM({"verdict": "SUPPORTED", "reason": "x", "quote": "Self-attention replaced recurrence in sequence models"},
+                      {"verdict": "UNSUPPORTED", "reason": "Not addressed.", "quote": ""})
+    run(llm, c)
+    assert "quoted the REPORT" in llm.prompts[1][1]
+
+
+def test_prompt_contains_claim_sentence_and_passages_in_separate_sections():
+    llm = ScriptedLLM({"verdict": "UNSUPPORTED", "reason": "x", "quote": ""})
+    run(llm, claim("A claim.", "The full report sentence, with a hedge [1]."))
+    prompt = llm.prompts[0][1]
+    assert prompt.index("WHAT THE REPORT SAYS") < prompt.index("The full report sentence") \
+        < prompt.index("WHAT THE SOURCE SAYS") < prompt.index("[P1] Our model achieves")
+
+
+def test_unsupported_needs_no_quote_and_drops_one():
+    j = run(ScriptedLLM({"verdict": "UNSUPPORTED", "reason": "Not addressed.", "quote": "stray"}))
+    assert j.verdict == Verdict.UNSUPPORTED and j.quote == ""
+
+
+def test_invalid_verdict_is_treated_as_unsupported():
+    j = run(ScriptedLLM({"verdict": "MAYBE", "reason": "x", "quote": ""}))
+    assert j.verdict == Verdict.UNSUPPORTED and any("invalid verdict" in f for f in j.flags)
+
+
+def test_no_passages_is_unverifiable_without_llm_call():
+    llm = ScriptedLLM()
+    assert run(llm, passages=[]).verdict == Verdict.UNVERIFIABLE and llm.prompts == []
+
+
+# --- contradiction confirmation -----------------------------------------------------------
+def test_number_conflict_confirms_without_extra_call():
+    llm = ScriptedLLM({"verdict": "CONTRADICTED", "reason": "28.4 not 35.4", "quote": GOOD_QUOTE})
+    j = run(llm, claim("Our model achieves 35.4 BLEU on the WMT 2014 English-to-German translation task."))
+    assert j.verdict == Verdict.CONTRADICTED and len(llm.prompts) == 1
+
+
+def test_unconfirmed_contradiction_is_downgraded():
+    llm = ScriptedLLM({"verdict": "CONTRADICTED", "reason": "x", "quote": GOOD_QUOTE},
+                      {"same_subject": False, "conflicts": False, "why": "Different topic."})
+    j = run(llm, claim("Only 36% of psychology replications were significant."))
+    assert j.verdict == Verdict.UNSUPPORTED and j.quote == ""
+    assert llm.prompts[1][0] == "confirm"
+
+
+@pytest.mark.parametrize("claim_text,quote,expected", [
+    ("Residual nets were up to 152 layers, 20 times deeper than VGG nets.",
+     "residual nets with a depth of up to 152 layers 8x deeper than VGG nets", True),
+    ("Only 36% of replications were statistically significant.",
+     "the poststudy probability that a research finding is true is only 4.4", False),
+    ("The model reached 28.4 BLEU.", "Our model achieves 28.4 BLEU on WMT.", False),  # same figure
+])
+def test_number_conflict(claim_text, quote, expected):
+    assert number_conflict(claim_text, quote) is expected
+
+
+# --- abstract-only handling ------------------------------------------------------------------
+def test_unsupported_from_abstract_only_is_unverifiable():
+    j = run(ScriptedLLM({"verdict": "UNSUPPORTED", "reason": "Not in abstract.", "quote": ""}), kind="abstract_only")
+    assert j.verdict == Verdict.UNVERIFIABLE and "abstract only" in j.flags
+
+
+def test_supported_from_abstract_only_is_flagged():
+    j = run(ScriptedLLM({"verdict": "SUPPORTED", "reason": "x", "quote": GOOD_QUOTE}), kind="abstract_only")
+    assert j.verdict == Verdict.SUPPORTED and "abstract only" in j.flags
+
+
+# --- claim-level aggregation and score ---------------------------------------------------------
+def test_claim_verdict_takes_best_source_and_score_counts_claims():
+    c1 = Claim(id=1, text="a", sentence="a [1, 2]", citation_keys=["1", "2"])
+    c2 = Claim(id=2, text="b", sentence="b [3]", citation_keys=["3"])
+    results = [ClaimResult(c1, "1", SRC, Verdict.UNSUPPORTED), ClaimResult(c1, "2", SRC, Verdict.SUPPORTED),
+               ClaimResult(c2, "3", None, Verdict.FABRICATED)]
+    res = VerificationResult(Path("r.md"), Extraction({}, [c1, c2]), results, {}, {})
+    assert res.claim_verdict(c1) == Verdict.SUPPORTED
+    assert res.claim_verdict(c2) == Verdict.FABRICATED
+    assert res.score == 50.0

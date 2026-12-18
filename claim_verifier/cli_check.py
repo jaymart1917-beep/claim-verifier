@@ -39,11 +39,40 @@ def _p(*a) -> None:
     print(*a, flush=True)
 
 
+def _run_judge(args, cfg, t0) -> int:
+    from .pipeline import verify
+
+    try:
+        res = verify(args.report, out_dir=None, config=cfg, use_llm=not args.no_llm,
+                     progress=lambda m: _p(f"  {m}"))
+    except (FileNotFoundError, ValueError, RuntimeError) as e:
+        _p(f"error: {e}")
+        return 2
+    _p("\n--- verdicts ---")
+    for r in res.results:
+        v = r.verdict.value if r.verdict else "NOT JUDGED"
+        _p(f"\n{r.claim.id:>3}. [{r.citation_key}] {v}  ({r.text_kind or 'no text'})")
+        _p(f"     claim:  {r.claim.text}")
+        if r.reason:
+            _p(f"     reason: {r.reason}")
+        if r.quote:
+            _p(f"     quote:  \"{r.quote}\"")
+        for f in r.flags:
+            _p(f"     flag:   {f}")
+    counts = Counter(res.claim_verdict(c).value if res.claim_verdict(c) else "NOT JUDGED" for c in res.claims)
+    _p(f"\n[6/7 judge] {len(res.claims)} claims: " + ", ".join(f"{k} {n}" for k, n in counts.most_common()))
+    _p(f"score: {res.score}% supported" if res.score is not None else "score: n/a (nothing judged)")
+    _p(f"done in {time.perf_counter() - t0:.1f}s")
+    return 0
+
+
 def run_check(args) -> int:
     cfg = load_config(args.config, refresh=args.refresh)
     if args.no_llm:
         cfg.extract_use_llm = "never"
     t0 = time.perf_counter()
+    if args.stage == "judge":
+        return _run_judge(args, cfg, t0)
 
     try:
         doc = read_report(args.report)

@@ -125,25 +125,36 @@ def report_evidence(rows: list[dict]) -> float:
 
 # --- full stage --------------------------------------------------------------------
 def run_full(cases: list[dict], cfg) -> list[dict]:
-    try:
-        from claim_verifier.pipeline import check_claim  # built in steps 4-6
-    except ImportError:
-        sys.exit("--stage full needs the retrieve/evidence/judge steps, which aren't built yet. "
-                 "Use --stage resolve for now.")
+    from claim_verifier.pipeline import Context, check_claim
+
+    ctx = Context(cfg)
+    if ctx.llm is None:
+        sys.exit(f"--stage full needs LM Studio running at {cfg.llm_base_url}")
+    print(f"judge model: {ctx.llm.model}")
     rows = []
     for case in cases:
-        result = check_claim(case["claim"], citation_of(case), cfg)
+        result = check_claim(case["claim"], citation_of(case), ctx)
         rows.append({"id": case["id"], "category": case["category"], "expected": case["expected"],
                      "predicted": result.verdict.value if result.verdict else "NONE",
-                     "detail": result.reason})
+                     "reason": result.reason, "quote": result.quote, "flags": result.flags})
+        print(f"  {case['id']}: {rows[-1]['predicted']}", flush=True)
     return rows
 
 
 def report_full(rows: list[dict]) -> float:
     print(f"\n{'id':<4} {'category':<18} {'expected':<13} {'predicted':<13} ok")
     for r in rows:
-        print(f"{r['id']:<4} {r['category']:<18} {r['expected']:<13} {r['predicted']:<13} "
-              f"{'yes' if r['expected'] == r['predicted'] else 'NO'}")
+        ok = r["expected"] == r["predicted"]
+        print(f"{r['id']:<4} {r['category']:<18} {r['expected']:<13} {r['predicted']:<13} {'yes' if ok else 'NO'}")
+        if not ok:
+            print(f"     reason: {r['reason'][:220]}")
+            if r["quote"]:
+                print(f"     quote:  {r['quote'][:220]}")
+        for f in r["flags"]:
+            print(f"     flag:   {f[:160]}")
+    retried = sum(any("quote rejected" in f for f in r["flags"]) for r in rows)
+    failed = sum(any("quote not found verbatim" in f for f in r["flags"]) for r in rows)
+    print(f"\nQuote check: {retried} retried, {failed} downgraded to UNVERIFIABLE")
     print("\nAccuracy by verdict type")
     for vt in VERDICTS:
         sub = [r for r in rows if r["expected"] == vt]
