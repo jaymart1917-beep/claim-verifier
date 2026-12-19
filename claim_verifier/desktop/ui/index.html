@@ -3,24 +3,81 @@
 <head>
 <meta charset="utf-8">
 <title>Claim Verifier</title>
-<style>
-  body { margin: 0; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; display: grid; place-items: center; height: 100vh; color: #1f2328; }
-  .box { text-align: center; }
-  h1 { font-size: 22px; margin: 12px 0 4px; }
-  p { color: #59636e; margin: 0; }
-</style>
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div class="box">
-  <img src="icon.png" width="72" height="72" alt="">
+<header>
+  <img src="icon.png" alt="">
   <h1>Claim Verifier</h1>
-  <p id="info">Loading…</p>
-</div>
-<script>
-window.addEventListener("pywebviewready", async () => {
-  const info = await window.pywebview.api.app_info();
-  document.getElementById("info").textContent = `Version ${info.version}. The main screen comes in the next step.`;
-});
-</script>
+  <span class="spacer"></span>
+  <button class="lm" id="lm" title="LM Studio status. Click to check again." type="button">
+    <span class="dot"></span><span id="lm-text">Checking LM Studio…</span>
+  </button>
+</header>
+
+<nav aria-label="Screens">
+  <button type="button" data-screen="check" aria-current="page">Check a report</button>
+  <button type="button" data-screen="history">History</button>
+  <button type="button" data-screen="settings">Settings</button>
+</nav>
+
+<main>
+  <!-- LM Studio help, shown when it isn't ready -->
+  <div class="banner" id="lm-help" hidden></div>
+
+  <section id="screen-check">
+    <h2>Check a report</h2>
+    <p class="muted">Each claim is checked against the source it cites. The report text stays on this computer.</p>
+
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="true" data-tab="file">File</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="paste">Paste text</button>
+    </div>
+
+    <div id="tab-file">
+      <div class="drop" id="drop">
+        <div class="big">Drop a report here</div>
+        <div class="muted">.md, .txt or .pdf</div>
+        <div style="margin-top:12px"><button class="btn" id="browse" type="button">Browse…</button></div>
+      </div>
+      <div class="chosen" id="chosen" hidden>
+        <span class="muted">Selected:</span> <span class="name" id="chosen-name"></span>
+        <button class="btn small" id="clear" type="button">Clear</button>
+      </div>
+    </div>
+
+    <div id="tab-paste" hidden>
+      <textarea id="paste" placeholder="Paste the report here, including its reference list."></textarea>
+    </div>
+
+    <div class="options">
+      <label class="toggle" title="Off: fetch every source again (--refresh)">
+        <input type="checkbox" id="use-cache" checked> Use cache
+      </label>
+      <label class="toggle" id="use-llm-label" title="Off: no LLM; only missing sources and missing text are judged (--no-llm)">
+        <input type="checkbox" id="use-llm" checked> Judge with the LLM
+      </label>
+    </div>
+
+    <div class="row">
+      <button class="btn primary" id="check" type="button" disabled>Check</button>
+      <span class="muted small" id="check-hint">Choose a file or paste a report.</span>
+    </div>
+    <div class="error" id="check-error" hidden></div>
+    <div class="note muted small" id="check-note" hidden></div>
+  </section>
+
+  <section id="screen-history" hidden>
+    <h2>History</h2>
+    <p class="muted">Coming in step 5.</p>
+  </section>
+
+  <section id="screen-settings" hidden>
+    <h2>Settings</h2>
+    <p class="muted">Coming in step 6.</p>
+  </section>
+</main>
+
+<script src="app.js"></script>
 </body>
 </html>

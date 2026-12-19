@@ -54,10 +54,11 @@ def message_box(text: str) -> None:
 def focus_running_instance() -> bool:
     """True if the app is already open (a second double-click): bring it forward."""
     try:
-        k32, u32 = ctypes.windll.kernel32, ctypes.windll.user32
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)   # reliable GetLastError
+        u32 = ctypes.windll.user32
         k32.CreateMutexW.restype = ctypes.c_void_p
         focus_running_instance.mutex = k32.CreateMutexW(None, False, f"Local\\{APP_ID}")  # held until exit
-        if k32.GetLastError() != 183:                    # ERROR_ALREADY_EXISTS
+        if ctypes.get_last_error() != 183:               # ERROR_ALREADY_EXISTS
             return False
         hwnd = u32.FindWindowW(None, TITLE)
         if hwnd:
@@ -93,6 +94,54 @@ class Api:
     def app_info(self) -> dict:
         from claim_verifier import __version__
         return {"title": TITLE, "version": __version__}
+
+    # --- LM Studio -----------------------------------------------------------------
+    def lm_status(self) -> dict:
+        from claim_verifier.desktop import service
+        st = service.lmstudio_status()
+        return {"up": st.up, "ready": st.ready, "message": st.message, "configured": st.configured,
+                "model": st.configured or (st.loaded[0] if st.loaded else ""), "loaded": st.loaded,
+                "lms": service.find_lms() is not None}
+
+    def lm_start(self) -> dict:
+        from claim_verifier.desktop import service
+        ok, msg = service.start_lm_server()
+        return {"ok": ok, "message": msg}
+
+    def lm_load(self) -> dict:
+        from claim_verifier.desktop import service
+        st = service.lmstudio_status()
+        ok, msg = service.load_model(st.configured) if st.configured else (False, "No model is set in Settings.")
+        return {"ok": ok, "message": msg}
+
+    # --- choosing a report -------------------------------------------------------------
+    def browse(self) -> dict | None:
+        import webview
+        picked = self._window.create_file_dialog(webview.FileDialog.OPEN,
+                                                 file_types=("Reports (*.md;*.txt;*.pdf)", "All files (*.*)"))
+        if not picked:
+            return None
+        path = Path(picked[0] if isinstance(picked, (list, tuple)) else picked)
+        return {"path": str(path), "name": path.name}
+
+    def prepare_input(self, source: dict) -> dict:
+        """Save the chosen file, dropped file or pasted text under app-data/inputs."""
+        import base64
+        from claim_verifier.desktop import service
+        try:
+            kind = source.get("kind")
+            if kind == "paste":
+                path, name = service.save_pasted(source.get("text", "")), "Pasted text"
+            elif kind == "path":
+                path, name = service.save_upload(source["path"]), Path(source["path"]).name
+            elif kind == "bytes":
+                path = service.save_upload_bytes(source["name"], base64.b64decode(source["data"]))
+                name = source["name"]
+            else:
+                raise ValueError("Choose a file or paste a report.")
+        except (ValueError, OSError, KeyError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "path": str(path), "name": name, "saved": str(path.relative_to(ROOT))}
 
 
 def main() -> None:

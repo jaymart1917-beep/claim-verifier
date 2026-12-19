@@ -37,3 +37,17 @@ def test_api_has_no_public_non_method_attributes():
     public = [n for n in vars(api) if not n.startswith("_")]
     assert public == []
     assert api.app_info()["title"] == "Claim Verifier"
+
+
+def test_prepare_input_saves_under_app_data(tmp_path, monkeypatch):
+    import base64
+    import app_gui
+    monkeypatch.setenv("CLAIM_VERIFIER_APP_DATA", str(tmp_path / "app-data"))
+    monkeypatch.setattr(app_gui, "ROOT", tmp_path)
+    api = app_gui.Api()
+    r = api.prepare_input({"kind": "paste", "text": "A claim [1]."})
+    assert r["ok"] and r["name"] == "Pasted text" and r["saved"].startswith("app-data")
+    r = api.prepare_input({"kind": "bytes", "name": "r.md", "data": base64.b64encode(b"x").decode()})
+    assert r["ok"] and Path(r["path"]).read_bytes() == b"x"
+    assert api.prepare_input({"kind": "paste", "text": "  "}) == {"ok": False, "error": "The pasted text is empty."}
+    assert not api.prepare_input({"kind": "bytes", "name": "x.exe", "data": ""})["ok"]
