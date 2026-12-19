@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "fpdf2>=2.7"]
+app = ["pywebview>=5.0"]
 
 [project.scripts]
 claim-verifier = "claim_verifier.__main__:main"
@@ -28,3 +29,6 @@ include = ["claim_verifier*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+"claim_verifier.desktop" = ["ui/*"]

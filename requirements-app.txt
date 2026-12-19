@@ -1,0 +1,2 @@
+# Extra dependency for the desktop app (app_gui.py). The CLI does not need it.
+pywebview>=5.0
