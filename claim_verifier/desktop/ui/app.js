@@ -9,7 +9,16 @@ function show(screen) {
   for (const b of document.querySelectorAll("nav button"))
     b.dataset.screen === screen ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
   for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== `screen-${screen}`;
+  if (screen === "history") loadHistory();
 }
+
+let toastTimer = null;
+function toast(msg, bad = false) {
+  const t = $("toast");
+  t.textContent = msg; t.className = "toast" + (bad ? " bad" : ""); t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 7000 : 4500);
+}
+const fmtDate = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => show(b.dataset.screen));
 
 // ---- LM Studio status -------------------------------------------------------------------
@@ -197,7 +206,10 @@ function finishRun(e) {
     box.innerHTML = `<div class="result-card"><div class="score">${r.score === null ? "–" : r.score + "%"}</div>
       <div class="muted">of judged claims supported · ${r.claims} claims · ${r.seconds}s</div>
       <div class="counts">${counts}</div>
-      <div class="row"><button class="btn" id="again" type="button">Check another report</button></div></div>`;
+      <div class="row"><button class="btn primary" id="view-report" type="button">View report</button>
+      <button class="btn" id="again" type="button">Check another report</button></div></div>`;
+    $("view-report").addEventListener("click", () => openReport(r.id, "check"));
+    openReport(r.id, "check");
   } else {
     for (const li of document.querySelectorAll("#stages li")) li.classList.remove("active");
     $("run-count").textContent = run.pairs
@@ -218,6 +230,52 @@ $("cancel").addEventListener("click", async () => {
   $("run-count").textContent = "Cancelling…";
   await api().cancel();
 });
+
+// ---- history and the report view ----------------------------------------------------------
+async function loadHistory() {
+  const runs = await api().history();
+  const body = $("history-rows");
+  body.innerHTML = "";
+  $("history-empty").hidden = runs.length > 0;
+  for (const r of runs) {
+    const tr = document.createElement("tr");
+    const mode = (r.use_llm ? "LLM" : "no LLM") + (r.use_cache ? "" : ", refresh");
+    const status = r.status === "done" && !r.has_report ? "report missing" : r.status;
+    tr.innerHTML = `<td>${escHtml(r.name)}</td><td>${escHtml(fmtDate(r.created))}</td>
+      <td class="r">${r.score === null ? "–" : r.score + "%"}</td><td class="r">${r.claims || "–"}</td>
+      <td>${mode}</td><td class="status-${escHtml(r.status)}">${escHtml(status)}</td>`;
+    if (r.error) tr.title = r.error;
+    if (r.has_report) { tr.className = "open"; tr.addEventListener("click", () => openReport(r.id, "history")); }
+    body.appendChild(tr);
+  }
+}
+
+const report = { run: null, from: "check" };
+async function openReport(id, from) {
+  const r = await api().open_report(id);
+  if (!r.ok) return toast(r.error, true);
+  Object.assign(report, { run: r.run, from });
+  $("report-name").textContent = r.run.name;
+  const parts = [fmtDate(r.run.created), r.run.score === null ? "no score" : `${r.run.score}% supported`,
+                 `${r.run.claims} claims`, r.run.use_llm ? r.run.model || "LLM" : "no LLM"];
+  $("report-meta").textContent = "· " + parts.join(" · ");
+  $("report-frame").srcdoc = r.html;
+  show("report");
+}
+$("report-back").addEventListener("click", () => {
+  show(report.from);
+  if (report.from === "check") { showRun(false); updateCheck(); }
+});
+$("report-folder").addEventListener("click", async () => {
+  const r = await api().open_folder(report.run.id);
+  if (!r.ok) toast(r.error, true);
+});
+for (const kind of ["md", "html"])
+  $(`report-${kind}`).addEventListener("click", async () => {
+    const r = await api().export_report(report.run.id, kind);
+    if (r.ok) toast(`Saved ${r.path}`);
+    else if (!r.cancelled) toast(r.error, true);
+  });
 
 window.addEventListener("pywebviewready", () => {
   refreshLM();

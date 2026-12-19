@@ -93,7 +93,23 @@
 
   <section id="screen-history" hidden>
     <h2>History</h2>
-    <p class="muted">Coming in step 5.</p>
+    <p class="muted">Past checks, newest first. Click one to open its report.</p>
+    <table class="history">
+      <thead><tr><th>Report</th><th>Date</th><th class="r">Score</th><th class="r">Claims</th><th>Mode</th><th>Status</th></tr></thead>
+      <tbody id="history-rows"></tbody>
+    </table>
+    <p class="muted" id="history-empty" hidden>No checks yet. Check a report and it will appear here.</p>
+  </section>
+
+  <section id="screen-report" hidden>
+    <div class="report-bar">
+      <button class="btn" id="report-back" type="button">&larr; Back</button>
+      <div class="report-title"><b id="report-name"></b> <span class="muted small" id="report-meta"></span></div>
+      <button class="btn" id="report-folder" type="button">Open folder</button>
+      <button class="btn" id="report-md" type="button">Export .md</button>
+      <button class="btn" id="report-html" type="button">Export .html</button>
+    </div>
+    <iframe id="report-frame" title="Verification report"></iframe>
   </section>
 
   <section id="screen-settings" hidden>
@@ -102,6 +118,7 @@
   </section>
 </main>
 
+<div class="toast" id="toast" hidden></div>
 <script src="app.js"></script>
 </body>
 </html>

@@ -14,6 +14,7 @@ Startup errors go to a message box and to app-data/errors.log.
 from __future__ import annotations
 
 import ctypes
+import os
 import json
 import sys
 import traceback
@@ -169,6 +170,48 @@ class Api:
             self._run.cancel()
             return {"ok": True}
         return {"ok": False}
+
+    # --- results and history -------------------------------------------------------------
+    def history(self) -> list[dict]:
+        from dataclasses import asdict
+        from claim_verifier.desktop import service
+        return [asdict(r) | {"has_report": r.status == "done" and bool(r.html) and Path(r.html).exists()}
+                for r in service.list_runs()]
+
+    def open_report(self, run_id: str) -> dict:
+        from dataclasses import asdict
+        from claim_verifier.desktop import service
+        try:
+            run, html = service.report_for_display(run_id)
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "run": asdict(run), "html": html}
+
+    def open_folder(self, run_id: str) -> dict:
+        from claim_verifier.desktop import service
+        run = service.get_run(run_id)
+        if run is None or not run.run_dir.exists():
+            return {"ok": False, "error": "This run's folder is no longer on disk."}
+        os.startfile(run.run_dir)
+        return {"ok": True}
+
+    def export_report(self, run_id: str, kind: str) -> dict:
+        import webview
+        from claim_verifier.desktop import service
+        run = service.get_run(run_id)
+        src = getattr(run, kind, None) if run and kind in ("md", "html") else None
+        if not src:
+            return {"ok": False, "error": "This run has no report to export."}
+        label = "Markdown (*.md)" if kind == "md" else "Web page (*.html)"
+        picked = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=Path(src).name,
+                                                 file_types=(label, "All files (*.*)"))
+        if not picked:
+            return {"ok": False, "cancelled": True}
+        try:
+            dest = service.export_report(run_id, kind, picked[0] if isinstance(picked, (list, tuple)) else picked)
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "path": str(dest)}
 
     def _shutdown(self) -> None:
         """Window closing: don't leave a worker running."""

@@ -341,3 +341,36 @@ def save_settings(model: str, contact_email: str, cache_path: str, path: Path | 
     header = "# Personal settings, merged over config.toml. Gitignored: never commit this file.\n\n"
     path.write_text(header + dump_toml(data), encoding="utf-8")
     return path
+
+
+# --- results ------------------------------------------------------------------------------
+
+def report_for_display(run_id: str) -> tuple[Run, str]:
+    """The run and its HTML report, ready to show in an iframe (srcdoc).
+
+    A srcdoc page resolves relative links against the app page, so "#claim-3" would
+    load the app inside the frame. A base of about:srcdoc keeps those jumps in the report.
+    """
+    run = get_run(run_id)
+    if run is None:
+        raise ValueError("That run isn't in the history.")
+    if run.status != "done" or not run.html:
+        raise ValueError(f"This run has no report (it {run.status}).")
+    path = Path(run.html)
+    if not path.exists():
+        raise ValueError(f"The report is no longer on disk: {path}")
+    html = path.read_text(encoding="utf-8")
+    return run, html.replace("<head>", '<head><base href="about:srcdoc">', 1)
+
+
+def export_report(run_id: str, kind: str, dest: str | Path) -> Path:
+    """Copy a run's .md or .html report to dest."""
+    if kind not in ("md", "html"):
+        raise ValueError(f"Unknown report kind: {kind}")
+    run = get_run(run_id)
+    src = Path(getattr(run, kind) or "") if run else None
+    if not src or not src.is_file():
+        raise ValueError("This run's report is no longer on disk.")
+    dest = Path(dest)
+    shutil.copyfile(src, dest)
+    return dest

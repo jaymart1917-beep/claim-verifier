@@ -223,3 +223,42 @@ def test_save_settings_validates(tmp_path):
     assert not path.exists()
     service.save_settings("m", "", "", path)          # blank email and cache are allowed
     assert tomllib.loads(path.read_text(encoding="utf-8"))["general"] == {"contact_email": ""}
+
+
+def _done_run(tmp_path):
+    out = service.app_data() / "runs" / "r1"
+    out.mkdir(parents=True)
+    (out / "r-verification.html").write_text("<html><head><title>x</title></head><body>"
+                                             '<a href="#claim-1">1</a></body></html>', encoding="utf-8")
+    (out / "r-verification.md").write_text("# r", encoding="utf-8")
+    run = service.Run(id="r1", name="r.md", input="r.md", created="2026-12-19T10:00:00", status="done",
+                      md=str(out / "r-verification.md"), html=str(out / "r-verification.html"))
+    service.save_run(run)
+    return run
+
+
+def test_report_for_display_keeps_anchor_links_in_the_report(tmp_path):
+    _done_run(tmp_path)
+    run, html = service.report_for_display("r1")
+    assert run.name == "r.md"
+    assert html.startswith('<html><head><base href="about:srcdoc"><title>')
+
+
+def test_report_for_display_explains_missing_reports(tmp_path):
+    run = _done_run(tmp_path)
+    with pytest.raises(ValueError, match="isn't in the history"):
+        service.report_for_display("nope")
+    service.save_run(service.Run(id="c1", name="c.md", input="c.md", created="2026-12-19T11:00:00", status="cancelled"))
+    with pytest.raises(ValueError, match="cancelled"):
+        service.report_for_display("c1")
+    Path(run.html).unlink()
+    with pytest.raises(ValueError, match="no longer on disk"):
+        service.report_for_display("r1")
+
+
+def test_export_report_copies_md_and_html(tmp_path):
+    _done_run(tmp_path)
+    assert service.export_report("r1", "md", tmp_path / "out.md").read_text(encoding="utf-8") == "# r"
+    assert "claim-1" in service.export_report("r1", "html", tmp_path / "out.html").read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        service.export_report("r1", "pdf", tmp_path / "x.pdf")
