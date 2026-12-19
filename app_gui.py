@@ -103,6 +103,7 @@ class Api:
         st = service.lmstudio_status()
         return {"up": st.up, "ready": st.ready, "message": st.message, "configured": st.configured,
                 "model": st.configured or (st.loaded[0] if st.loaded else ""), "loaded": st.loaded,
+                "models": sorted(set(st.available) | set(st.loaded)),
                 "lms": service.find_lms() is not None}
 
     def lm_start(self) -> dict:
@@ -212,6 +213,33 @@ class Api:
         except (ValueError, OSError) as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "path": str(dest)}
+
+    # --- settings --------------------------------------------------------------------
+    def get_settings(self) -> dict:
+        from claim_verifier.desktop import service
+        st = service.get_settings()
+        cache = Path(st.cache_path)
+        return {"model": st.model, "contact_email": st.contact_email, "cache_path": st.cache_path,
+                "cache_mb": round(cache.stat().st_size / 1e6, 1) if cache.is_file() else None,
+                "file": service.local_config_path().name}
+
+    def browse_cache_folder(self, current: str) -> str | None:
+        import webview
+        picked = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        if not picked:
+            return None
+        folder = picked[0] if isinstance(picked, (list, tuple)) else picked
+        return str(Path(folder) / (Path(current).name or "claim_verifier.sqlite"))
+
+    def save_settings(self, model: str, contact_email: str, cache_path: str) -> dict:
+        from claim_verifier.desktop import service
+        current = service.get_settings().cache_path
+        changed = cache_path.strip() and Path(cache_path.strip()).resolve() != Path(current).resolve()
+        try:
+            path = service.save_settings(model, contact_email, cache_path.strip() if changed else "")
+        except (ValueError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "file": path.name}
 
     def _shutdown(self) -> None:
         """Window closing: don't leave a worker running."""

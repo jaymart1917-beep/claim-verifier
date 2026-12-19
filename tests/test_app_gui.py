@@ -101,3 +101,22 @@ def test_closing_the_window_stops_a_running_check(tmp_path, monkeypatch):
     api.start_check({"kind": "paste", "text": "x [1]."})
     api._shutdown()
     assert _poll_until_finished(api, 5)[-1]["status"] == "cancelled"
+
+
+def test_save_settings_writes_local_config_and_keeps_an_unchanged_cache_path(tmp_path, monkeypatch):
+    import tomllib
+    import app_gui
+    from claim_verifier.desktop import service
+    local = tmp_path / "config.local.toml"
+    local.write_text('[resolve]\nsemantic_scholar_api_key = "k"\n', encoding="utf-8")
+    monkeypatch.setattr(service, "local_config_path", lambda: local)
+    monkeypatch.setattr(service, "get_settings", lambda: service.Settings("m", "", str(tmp_path / "c.sqlite")))
+    api = app_gui.Api()
+    assert api.save_settings("qwen/qwen3-8b", "me@example.org", str(tmp_path / "c.sqlite")) == {
+        "ok": True, "file": "config.local.toml"}
+    data = tomllib.loads(local.read_text(encoding="utf-8"))
+    assert data["llm"]["model"] == "qwen/qwen3-8b" and data["general"]["contact_email"] == "me@example.org"
+    assert "cache_path" not in data["general"] and data["resolve"]["semantic_scholar_api_key"] == "k"
+    api.save_settings("qwen/qwen3-8b", "me@example.org", str(tmp_path / "other" / "c.sqlite"))
+    assert tomllib.loads(local.read_text(encoding="utf-8"))["general"]["cache_path"].endswith("c.sqlite")
+    assert api.save_settings("m", "not-an-email", "")["ok"] is False

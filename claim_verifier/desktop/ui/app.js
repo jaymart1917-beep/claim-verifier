@@ -10,6 +10,7 @@ function show(screen) {
     b.dataset.screen === screen ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
   for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== `screen-${screen}`;
   if (screen === "history") loadHistory();
+  if (screen === "settings") loadSettings();
 }
 
 let toastTimer = null;
@@ -32,6 +33,7 @@ async function refreshLM() {
   el.title = st.message + " Click to check again.";
   renderLMHelp(st);
   syncLLMToggle();
+  fillModelList();
 }
 
 function renderLMHelp(st) {
@@ -256,7 +258,10 @@ async function openReport(id, from) {
   if (!r.ok) return toast(r.error, true);
   Object.assign(report, { run: r.run, from });
   $("report-name").textContent = r.run.name;
-  const parts = [fmtDate(r.run.created), r.run.score === null ? "no score" : `${r.run.score}% supported`,
+  const judged = r.run.claims - ((r.run.counts || {})["NOT JUDGED"] || 0);
+  const score = r.run.score === null ? "no score"
+    : judged < r.run.claims ? `${r.run.score}% of ${judged} judged claims supported` : `${r.run.score}% supported`;
+  const parts = [fmtDate(r.run.created), score,
                  `${r.run.claims} claims`, r.run.use_llm ? r.run.model || "LLM" : "no LLM"];
   $("report-meta").textContent = "· " + parts.join(" · ");
   $("report-frame").srcdoc = r.html;
@@ -276,6 +281,36 @@ for (const kind of ["md", "html"])
     if (r.ok) toast(`Saved ${r.path}`);
     else if (!r.cancelled) toast(r.error, true);
   });
+
+// ---- settings ----------------------------------------------------------------------------
+function fillModelList() {
+  const models = state.lm?.models || [];
+  $("set-models").innerHTML = models.map((m) => `<option value="${escHtml(m)}">`).join("");
+}
+async function loadSettings() {
+  const st = await api().get_settings();
+  $("set-model").value = st.model;
+  $("set-email").value = st.contact_email;
+  $("set-cache").value = st.cache_path;
+  $("settings-file").textContent = st.file;
+  fillModelList();
+  $("set-cache-note").textContent = st.cache_mb === null
+    ? "The SQLite file that keeps fetched sources and LLM answers. It's made on the first check."
+    : `The SQLite file that keeps fetched sources and LLM answers (${st.cache_mb} MB now). A new location starts empty.`;
+  $("set-msg").textContent = "";
+}
+$("set-cache-browse").addEventListener("click", async () => {
+  const p = await api().browse_cache_folder($("set-cache").value);
+  if (p) $("set-cache").value = p;
+});
+$("settings").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("set-msg");
+  const r = await api().save_settings($("set-model").value, $("set-email").value, $("set-cache").value);
+  msg.className = "small " + (r.ok ? "ok" : "bad");
+  msg.textContent = r.ok ? `Saved to ${r.file}.` : r.error;
+  if (r.ok) refreshLM();
+});
 
 window.addEventListener("pywebviewready", () => {
   refreshLM();

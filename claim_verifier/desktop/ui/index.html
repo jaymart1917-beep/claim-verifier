@@ -114,7 +114,31 @@
 
   <section id="screen-settings" hidden>
     <h2>Settings</h2>
-    <p class="muted">Coming in step 6.</p>
+    <p class="muted">Saved in <code id="settings-file">config.local.toml</code>, which is gitignored and never committed.
+      Changes apply to the next check.</p>
+    <form id="settings" class="settings" autocomplete="off">
+      <label for="set-model">Model</label>
+      <div>
+        <input id="set-model" list="set-models" spellcheck="false" required>
+        <datalist id="set-models"></datalist>
+        <div class="muted small">The LM Studio model that extracts and judges claims, as LM Studio names it.</div>
+      </div>
+      <label for="set-email">Contact email</label>
+      <div>
+        <input id="set-email" type="email" spellcheck="false" placeholder="you@example.com">
+        <div class="muted small">Sent only to Crossref, OpenAlex and Unpaywall, which ask for it. Unpaywall needs it to find free PDFs.</div>
+      </div>
+      <label for="set-cache">Cache location</label>
+      <div>
+        <div class="row"><input id="set-cache" spellcheck="false"><button class="btn" id="set-cache-browse" type="button">Choose folder…</button></div>
+        <div class="muted small" id="set-cache-note"></div>
+      </div>
+      <span></span>
+      <div class="row">
+        <button class="btn primary" id="set-save" type="submit">Save</button>
+        <span class="small" id="set-msg"></span>
+      </div>
+    </form>
   </section>
 </main>
 
