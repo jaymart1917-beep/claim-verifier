@@ -120,15 +120,103 @@ function updateCheck() {
 
 function showError(msg) { const e = $("check-error"); e.textContent = msg; e.hidden = !msg; }
 
-// ---- Check (step 3: save the input; running comes in step 4) ------------------------------
+// ---- Check and the run view ------------------------------------------------------------
+const STAGES = ["extract", "resolve", "retrieve", "evidence", "judge", "report"];
+const run = { timer: null, poller: null, started: 0, pairs: 0, done: 0, claims: 0 };
+const escHtml = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function setStage(stage, detail) {
+  const idx = STAGES.indexOf(stage);
+  for (const li of document.querySelectorAll("#stages li")) {
+    const i = STAGES.indexOf(li.dataset.stage);
+    li.classList.toggle("done", i < idx || (stage === "finished"));
+    li.classList.toggle("active", i === idx);
+    if (i === idx && detail !== undefined) li.querySelector(".detail").textContent = detail;
+    // Each claim passes through resolve..judge in turn: only the active row names it.
+    else if (i !== idx && i >= 1 && i <= 4) li.querySelector(".detail").textContent = "";
+  }
+}
+
+function showRun(on) {
+  $("check-form").hidden = on;
+  $("run").hidden = !on;
+}
+
 $("check").addEventListener("click", async () => {
   showError("");
+  $("check-note").hidden = true;
   const source = state.tab === "paste" ? { kind: "paste", text: $("paste").value } : state.file;
-  const r = await api().prepare_input(source);
-  if (!r.ok) return showError(r.error);
-  const note = $("check-note");
-  note.hidden = false;
-  note.textContent = `Saved to ${r.saved}. Use cache: ${$("use-cache").checked ? "on" : "off"}, LLM: ${$("use-llm").checked ? "on" : "off"}. Running a check comes in the next step.`;
+  $("check").disabled = true;
+  const r = await api().start_check(source, $("use-cache").checked, $("use-llm").checked);
+  if (!r.ok) { updateCheck(); return showError(r.error); }
+  Object.assign(run, { started: Date.now(), pairs: 0, done: 0, claims: 0 });
+  $("run-title").textContent = `Checking ${r.name}`;
+  $("run-sub").textContent = `Use cache: ${$("use-cache").checked ? "on" : "off"} · LLM: ${$("use-llm").checked ? "on" : "off"} · saved as ${r.saved}`;
+  for (const d of document.querySelectorAll("#stages .detail")) d.textContent = "";
+  $("run-bar").style.width = "0";
+  $("run-count").textContent = "Starting…";
+  $("run-result").hidden = true;
+  $("cancel").hidden = false;
+  $("cancel").disabled = false;
+  setStage("extract");
+  showRun(true);
+  run.timer = setInterval(() => { $("run-time").textContent = `${Math.round((Date.now() - run.started) / 1000)}s`; }, 500);
+  run.poller = setInterval(pollRun, 300);
+});
+
+async function pollRun() {
+  for (const e of await api().poll()) handleEvent(e);
+}
+
+function handleEvent(e) {
+  if (e.type === "stage") setStage(e.stage);
+  else if (e.type === "extracted") {
+    Object.assign(run, { pairs: e.pairs, claims: e.claims });
+    for (const li of document.querySelectorAll("#stages li"))
+      if (li.dataset.stage === "extract") li.querySelector(".detail").textContent = `${e.claims} claims, ${e.citations} citations (${e.mode})`;
+    $("run-count").textContent = `0 of ${e.claims} claims checked`;
+  } else if (e.type === "pair") {
+    setStage(e.stage, `claim ${e.claim} of ${e.of}, source [${e.key}]`);
+  } else if (e.type === "verdict") {
+    run.done = e.pair;
+    $("run-bar").style.width = `${(100 * e.pair / Math.max(1, e.pairs)).toFixed(1)}%`;
+    $("run-count").textContent = `Claim ${e.claim} of ${e.of} checked · ${e.pair} of ${e.pairs} claim–source pairs`;
+  } else if (e.type === "finished") finishRun(e);
+}
+
+function finishRun(e) {
+  clearInterval(run.poller); clearInterval(run.timer);
+  $("cancel").hidden = true;
+  const r = e.run, box = $("run-result");
+  box.hidden = false;
+  if (e.status === "done") {
+    setStage("finished");
+    $("run-bar").style.width = "100%";
+    $("run-title").textContent = `Checked ${r.name}`;
+    const counts = Object.entries(r.counts || {}).map(([k, n]) => `<span class="count">${escHtml(k)} ${n}</span>`).join("");
+    box.innerHTML = `<div class="result-card"><div class="score">${r.score === null ? "–" : r.score + "%"}</div>
+      <div class="muted">of judged claims supported · ${r.claims} claims · ${r.seconds}s</div>
+      <div class="counts">${counts}</div>
+      <div class="row"><button class="btn" id="again" type="button">Check another report</button></div></div>`;
+  } else {
+    for (const li of document.querySelectorAll("#stages li")) li.classList.remove("active");
+    $("run-count").textContent = run.pairs
+      ? `Stopped after ${run.done} of ${run.pairs} claim–source pairs`
+      : "Stopped before the claims were extracted";
+    $("run-title").textContent = e.status === "cancelled" ? `Cancelled: ${r.name}` : `Check failed: ${r.name}`;
+    box.innerHTML = `<div class="banner ${e.status === "cancelled" ? "warn" : "bad"}">
+      <p>${e.status === "cancelled" ? "The check was stopped. Sources fetched so far stay in the cache, so a rerun is faster."
+                                     : "The check stopped with an error:"}</p>
+      ${r.error ? `<p><code>${escHtml(r.error)}</code></p>` : ""}
+      <div class="actions"><button class="btn" id="again" type="button">Back</button></div></div>`;
+  }
+  $("again").addEventListener("click", () => { showRun(false); updateCheck(); });
+}
+
+$("cancel").addEventListener("click", async () => {
+  $("cancel").disabled = true;
+  $("run-count").textContent = "Cancelling…";
+  await api().cancel();
 });
 
 window.addEventListener("pywebviewready", () => {

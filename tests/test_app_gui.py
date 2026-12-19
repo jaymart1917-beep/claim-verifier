@@ -51,3 +51,53 @@ def test_prepare_input_saves_under_app_data(tmp_path, monkeypatch):
     assert r["ok"] and Path(r["path"]).read_bytes() == b"x"
     assert api.prepare_input({"kind": "paste", "text": "  "}) == {"ok": False, "error": "The pasted text is empty."}
     assert not api.prepare_input({"kind": "bytes", "name": "x.exe", "data": ""})["ok"]
+
+
+def _api_with_fake_worker(tmp_path, monkeypatch, mode):
+    import functools
+    import app_gui
+    from claim_verifier.desktop import service
+    monkeypatch.setenv("CLAIM_VERIFIER_APP_DATA", str(tmp_path / "app-data"))
+    monkeypatch.setattr(app_gui, "ROOT", tmp_path)
+    monkeypatch.setattr(service, "CheckRun", functools.partial(
+        service.CheckRun, module="tests.fake_worker", extra_args=["--mode", mode]))
+    return app_gui.Api()
+
+
+def _poll_until_finished(api, seconds=20):
+    import time
+    events, end = [], time.time() + seconds
+    while time.time() < end:
+        events += api.poll()
+        if events and events[-1]["type"] == "finished":
+            return events
+        time.sleep(0.05)
+    raise AssertionError(f"no finished event: {events}")
+
+
+def test_check_runs_and_reports_progress(tmp_path, monkeypatch):
+    api = _api_with_fake_worker(tmp_path, monkeypatch, "done")
+    r = api.start_check({"kind": "paste", "text": "A claim [1]."}, True, False)
+    assert r["ok"] and r["name"] == "Pasted text"
+    events = _poll_until_finished(api)
+    kinds = [e["type"] for e in events]
+    assert kinds[:2] == ["stage", "extracted"] and "done" in kinds
+    assert events[-1]["status"] == "done" and events[-1]["run"]["use_llm"] is False
+
+
+def test_only_one_check_at_a_time_and_cancel(tmp_path, monkeypatch):
+    import time
+    api = _api_with_fake_worker(tmp_path, monkeypatch, "slow")
+    assert api.start_check({"kind": "paste", "text": "x [1]."})["ok"]
+    assert api.start_check({"kind": "paste", "text": "y [1]."}) == {"ok": False, "error": "A check is already running."}
+    t0 = time.time()
+    assert api.cancel() == {"ok": True}
+    assert _poll_until_finished(api, 5)[-1]["status"] == "cancelled" and time.time() - t0 < 5
+    assert api.cancel() == {"ok": False}
+
+
+def test_closing_the_window_stops_a_running_check(tmp_path, monkeypatch):
+    api = _api_with_fake_worker(tmp_path, monkeypatch, "slow")
+    api.start_check({"kind": "paste", "text": "x [1]."})
+    api._shutdown()
+    assert _poll_until_finished(api, 5)[-1]["status"] == "cancelled"

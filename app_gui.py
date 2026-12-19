@@ -90,6 +90,7 @@ class Api:
 
     def __init__(self):
         self._window = None
+        self._run = None
 
     def app_info(self) -> dict:
         from claim_verifier import __version__
@@ -143,6 +144,37 @@ class Api:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "path": str(path), "name": name, "saved": str(path.relative_to(ROOT))}
 
+    # --- running a check ---------------------------------------------------------------
+    def start_check(self, source: dict, use_cache: bool = True, use_llm: bool = True) -> dict:
+        from claim_verifier.desktop import service
+        if self._run is not None and self._run.running:
+            return {"ok": False, "error": "A check is already running."}
+        prep = self.prepare_input(source)
+        if not prep["ok"]:
+            return prep
+        try:
+            self._run = service.CheckRun(Path(prep["path"]), prep["name"], use_cache=bool(use_cache),
+                                         use_llm=bool(use_llm))
+        except OSError as e:
+            log_error("start_check", e)
+            return {"ok": False, "error": f"Could not start the check: {e}"}
+        return {"ok": True, "id": self._run.run.id, "name": prep["name"], "saved": prep["saved"]}
+
+    def poll(self) -> list[dict]:
+        """Progress events since the last call."""
+        return self._run.events() if self._run is not None else []
+
+    def cancel(self) -> dict:
+        if self._run is not None and self._run.running:
+            self._run.cancel()
+            return {"ok": True}
+        return {"ok": False}
+
+    def _shutdown(self) -> None:
+        """Window closing: don't leave a worker running."""
+        if self._run is not None and self._run.running:
+            self._run.cancel()
+
 
 def main() -> None:
     try:   # own taskbar button and icon instead of Python's
@@ -158,6 +190,7 @@ def main() -> None:
                                        min_size=(860, 600), background_color="#ffffff")
         api._window = window
         window.events.shown += lambda: set_window_icon(window)
+        window.events.closing += api._shutdown
         # Private mode: a fresh browser data folder per run, so a crashed run can't lock the next one.
         webview.start(private_mode=True)
     except Exception as e:   # no console under pythonw: say what happened, then exit

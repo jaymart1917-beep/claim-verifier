@@ -26,6 +26,7 @@
   <div class="banner" id="lm-help" hidden></div>
 
   <section id="screen-check">
+   <div id="check-form">
     <h2>Check a report</h2>
     <p class="muted">Each claim is checked against the source it cites. The report text stays on this computer.</p>
 
@@ -65,6 +66,29 @@
     </div>
     <div class="error" id="check-error" hidden></div>
     <div class="note muted small" id="check-note" hidden></div>
+   </div>
+
+   <div id="run" hidden>
+    <h2 id="run-title">Checking…</h2>
+    <p class="muted" id="run-sub"></p>
+    <ol class="stages" id="stages">
+      <li data-stage="extract"><span class="mark"></span><span class="label">Extract claims</span><span class="detail"></span></li>
+      <li data-stage="resolve"><span class="mark"></span><span class="label">Resolve sources</span><span class="detail"></span></li>
+      <li data-stage="retrieve"><span class="mark"></span><span class="label">Retrieve text</span><span class="detail"></span></li>
+      <li data-stage="evidence"><span class="mark"></span><span class="label">Find evidence</span><span class="detail"></span></li>
+      <li data-stage="judge"><span class="mark"></span><span class="label">Judge</span><span class="detail"></span></li>
+      <li data-stage="report"><span class="mark"></span><span class="label">Write report</span><span class="detail"></span></li>
+    </ol>
+    <div class="progress"><div class="bar" id="run-bar"></div></div>
+    <div class="row" style="justify-content:space-between;margin-top:8px">
+      <span class="muted small" id="run-count">Waiting for the worker…</span>
+      <span class="muted small" id="run-time">0s</span>
+    </div>
+    <div class="row" style="margin-top:18px">
+      <button class="btn danger" id="cancel" type="button">Cancel</button>
+    </div>
+    <div id="run-result" hidden></div>
+   </div>
   </section>
 
   <section id="screen-history" hidden>
