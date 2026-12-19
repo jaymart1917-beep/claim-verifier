@@ -127,6 +127,32 @@ python tests/eval/run_eval.py --stage full --cases tests/eval/heldout.jsonl
 
 The eval also has `--stage resolve` (does each source exist) and `--stage evidence` (is the right passage in the top 3).
 
+## Desktop app
+
+The same checks also run in a desktop app, in their own window with no terminal left open.
+
+![The desktop app showing the report for the sample report](docs/desktop-app.png)
+
+Set it up once, from the activated venv:
+
+```powershell
+pip install -r requirements-app.txt
+powershell -ExecutionPolicy Bypass -File scripts\install_shortcuts.ps1
+```
+
+That adds a **Claim Verifier** shortcut to the Desktop and the Start menu. Run the script with `-Remove` to take them away. You can also start the app with `.venv\Scripts\pythonw.exe app_gui.py`.
+
+- **Check a report.** Drop a .md, .txt or .pdf file on the window, browse for one, or paste the text. Turning off **Use cache** is the same as `--refresh`, and turning off **Judge with the LLM** is the same as `--no-llm`.
+- **Progress.** Each stage and claim shows as it runs. **Cancel** stops the check at once.
+- **Results.** The HTML report opens inside the app, with buttons to open its folder and export the .md or .html.
+- **History.** Past checks are listed with the date and score. Click one to reopen its report.
+- **LM Studio status.** The light in the corner is green when the model is loaded, amber when no model or a different one is loaded, and red when LM Studio isn't running. When it's down, the app shows how to start it and offers a **Start server** button if the `lms` command is installed. You can still check reports without the LLM.
+- **Settings.** Model, contact email and cache location, saved to `config.local.toml`.
+
+Everything the app saves goes in `app-data/`, which is gitignored: pasted text, copies of the files you check, the reports, the history and an error log.
+
+The window uses [pywebview](https://pywebview.flowrl.com) with Windows' built-in WebView2, so the report looks the same as in a browser. Each check runs in a separate Python process ([worker.py](claim_verifier/desktop/worker.py)) that reports progress line by line, and Cancel ends that process. The shortcut script is for Windows.
+
 ## Eval results
 
 There are two labelled sets. Every case has a claim, a citation, the expected verdict, and, where it applies, the source sentence that decides it, checked against the paper's text.
@@ -197,6 +223,10 @@ claim_verifier/
   pipeline.py    verify() and check_claim()
   report.py      Markdown and HTML output
   http.py, cache.py, llm.py, config.py
+  desktop/       the desktop app: service.py (runs, history, settings, LM Studio),
+                 worker.py (one check, with progress), ui/ (the window's page)
+app_gui.py       starts the desktop app
+scripts/         install_shortcuts.ps1, make_icon.py
 tests/           pytest tests (no network or LLM needed)
 tests/eval/      labelled cases and run_eval.py
 examples/        a sample report with known problems
