@@ -10,3 +10,7 @@ build/
 dist/
 .env
 .env.*
+
+# Desktop app data: pasted reports, copied files, run reports, history
+app-data/
+my-tests/
