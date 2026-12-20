@@ -22,6 +22,11 @@ timeout = 180
 # Appended to every prompt. "/no_think" turns off Qwen3's reasoning mode, which
 # makes extraction ~10x faster; set to "" for models that don't understand it.
 prompt_suffix = "/no_think"
+# Extra `lms load` options. When set and the model isn't loaded, claim-verifier loads it
+# with them before the first LLM call; otherwise LM Studio loads it on the first request
+# with its own defaults. Example: "--gpu off --parallel 1" runs it on the CPU, which can
+# be faster than a GPU with slow Vulkan support. Machine-specific: set it in config.local.toml.
+load_args = ""
 
 [extract]
 # "auto": use the LLM to split compound sentences when LM Studio is reachable.

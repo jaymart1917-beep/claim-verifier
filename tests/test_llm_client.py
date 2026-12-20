@@ -30,7 +30,8 @@ def test_every_call_reuses_one_connection(tmp_path):
             self.posts += 1
             return FakeResponse()
 
-    cfg = load_config()
+    from dataclasses import replace
+    cfg = replace(load_config(), llm_load_args="")   # not this PC's config.local.toml
     llm = LLM(cfg, Cache(tmp_path / "c.sqlite"))
     llm._model = "m"
     llm.http = session = FakeSession()
@@ -38,3 +39,46 @@ def test_every_call_reuses_one_connection(tmp_path):
     for i in range(3):
         assert llm.chat_json("s", f"u{i}", schema) == {"n": 1}
     assert session.posts == 3
+
+
+def _llm_for_load(tmp_path, monkeypatch, load_args, state):
+    from dataclasses import replace
+    import claim_verifier.llm as llm_mod
+    calls = []
+    monkeypatch.setattr(llm_mod, "find_lms", lambda: Path("lms.exe"))
+    monkeypatch.setattr(llm_mod.subprocess, "run", lambda args, **kw: calls.append(args))
+    cfg = replace(load_config(), llm_model="qwen/qwen3-8b", llm_load_args=load_args)
+    llm = LLM(cfg, Cache(tmp_path / "c.sqlite"))
+    monkeypatch.setattr(llm, "model_loaded", lambda: state)
+    return llm, calls
+
+
+def test_an_unloaded_model_is_loaded_with_load_args_once(tmp_path, monkeypatch):
+    llm, calls = _llm_for_load(tmp_path, monkeypatch, "--gpu off --parallel 1", False)
+    llm.ensure_loaded()
+    llm.ensure_loaded()
+    assert calls == [["lms.exe", "load", "qwen/qwen3-8b", "-y", "--gpu", "off", "--parallel", "1"]]
+
+
+def test_a_loaded_model_or_no_load_args_is_left_alone(tmp_path, monkeypatch):
+    for args, state in (("--gpu off", True), ("", False), ("--gpu off", None)):
+        llm, calls = _llm_for_load(tmp_path, monkeypatch, args, state)
+        llm.ensure_loaded()
+        assert calls == [], (args, state)
+
+
+def test_a_chat_call_loads_the_model_first(tmp_path, monkeypatch):
+    """Seen live: with a model name configured, chat calls never went through available()."""
+    llm, calls = _llm_for_load(tmp_path, monkeypatch, "--gpu off", False)
+    order = []
+    monkeypatch.setattr(llm, "ensure_loaded", lambda: order.append("load"))
+
+    class R:
+        status_code, ok = 200, True
+        def json(self):
+            order.append("post")
+            return {"choices": [{"message": {"content": '{"n": 1}'}}]}
+
+    llm.http = type("S", (), {"post": lambda self, *a, **k: R()})()
+    llm.chat_json("s", "u", {"type": "object"})
+    assert order == ["load", "post"]

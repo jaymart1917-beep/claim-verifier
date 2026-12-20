@@ -6,7 +6,12 @@ Only two pipeline steps call it: claim extraction and the final judgment.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
+import shutil
+import subprocess
+from pathlib import Path
 
 import requests
 
@@ -18,12 +23,22 @@ class LLMError(RuntimeError):
     pass
 
 
+def find_lms() -> Path | None:
+    """The lms command-line tool, if LM Studio installed it."""
+    found = shutil.which("lms")
+    if found:
+        return Path(found)
+    default = Path.home() / ".lmstudio" / "bin" / ("lms.exe" if os.name == "nt" else "lms")
+    return default if default.exists() else None
+
+
 class LLM:
     def __init__(self, cfg: Config, cache: Cache):
         self.cfg = cfg
         self.cache = cache
         self.base = cfg.llm_base_url
         self.http = requests.Session()   # one kept-alive connection for every call
+        self._load_checked = False
         self._model: str | None = None if cfg.llm_model in ("", "auto", "local-model") else cfg.llm_model
 
     # --- availability ------------------------------------------------------
@@ -43,6 +58,39 @@ class LLM:
         if self._model is None:
             self._model = models[0]  # config says "local-model": use whatever is loaded
         return True
+
+    def model_loaded(self) -> bool | None:
+        """Whether LM Studio has the model loaded; None if it can't say (no /api/v0)."""
+        root = self.base.rsplit("/v1", 1)[0]
+        try:
+            r = self.http.get(f"{root}/api/v0/models", timeout=3)
+            r.raise_for_status()
+            data = r.json()["data"]
+        except (requests.RequestException, ValueError, KeyError):
+            return None
+        return any(m.get("id") == self._model and m.get("state") == "loaded" for m in data)
+
+    def ensure_loaded(self) -> None:
+        """Load the model with llm.load_args if it isn't loaded yet.
+
+        LM Studio lists every downloaded model and loads one on its first request, with
+        its own defaults. load_args lets a machine use other settings (say, CPU only).
+        A model that is already loaded is left as it is. Checked once per LLM object.
+        """
+        if self._load_checked or not self.cfg.llm_load_args or not self._model:
+            return
+        self._load_checked = True
+        if self.model_loaded() is not False:
+            return
+        lms = find_lms()
+        if not lms:
+            return
+        try:
+            subprocess.run([str(lms), "load", self._model, "-y", *shlex.split(self.cfg.llm_load_args)],
+                           capture_output=True, timeout=300,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.TimeoutExpired):
+            pass   # the first request will still load it, with LM Studio's defaults
 
     @property
     def model(self) -> str:
@@ -87,6 +135,7 @@ class LLM:
         return data
 
     def _post(self, payload: dict) -> str | None:
+        self.ensure_loaded()   # every real request comes here; cached answers don't
         try:
             r = self.http.post(f"{self.base}/chat/completions", json=payload, timeout=self.cfg.llm_timeout)
         except requests.RequestException as e:

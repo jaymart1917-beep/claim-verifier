@@ -90,6 +90,8 @@ contact_email = "you@example.com"
 
 Set the model and other options in [config.toml](config.toml).
 
+If LM Studio is slow on your GPU, set `load_args` in `config.local.toml`, for example `"--gpu off --parallel 1"`. When the model isn't loaded, claim-verifier loads it with those settings before the first LLM call. On my RX 6600 LE the CPU was faster than the GPU: a full check of the sample report took 11.6 minutes on the CPU and 18.9 on the GPU.
+
 Check a report:
 
 ```powershell

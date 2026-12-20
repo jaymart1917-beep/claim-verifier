@@ -254,12 +254,8 @@ def lmstudio_status(base_url: str | None = None, model: str | None = None, timeo
 
 
 def find_lms() -> Path | None:
-    """The lms command-line tool, if LM Studio installed it."""
-    found = shutil.which("lms")
-    if found:
-        return Path(found)
-    default = Path.home() / ".lmstudio" / "bin" / ("lms.exe" if os.name == "nt" else "lms")
-    return default if default.exists() else None
+    from claim_verifier.llm import find_lms as _find
+    return _find()
 
 
 def run_lms(*args: str, timeout: float = 60) -> tuple[bool, str]:
@@ -280,7 +276,9 @@ def start_lm_server() -> tuple[bool, str]:
 
 
 def load_model(model: str) -> tuple[bool, str]:
-    return run_lms("load", model, "--yes", timeout=300)
+    """Load the model with the same llm.load_args the checks use."""
+    import shlex
+    return run_lms("load", model, "--yes", *shlex.split(load_config().llm_load_args), timeout=300)
 
 
 # --- settings ------------------------------------------------------------------------
