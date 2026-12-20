@@ -60,7 +60,7 @@ The rule throughout is to use plain code wherever it can do the job. The LLM doe
 2. **Extract.** Parses each reference and links every sentence to its citations: `[3]`, `[1, 2]`, `(Smith et al., 2020)`, DOIs and URLs. Each claim keeps the report's original sentence, so the judge rules on what the report actually said.
 3. **Resolve.** Looks each source up by DOI, by arXiv id, then by fuzzy title match. It flags metadata that doesn't match, such as a wrong year or wrong authors. If the APIs fail, the source is marked UNVERIFIABLE. A lookup error never gets a source called FABRICATED.
 4. **Retrieve.** Fetches open full text: arXiv PDFs, open-access PDFs from Unpaywall and OpenAlex, then landing pages. It accepts a text only if the paper's title appears in it. If there is no full text, it uses the abstract and marks the result "abstract only".
-5. **Locate evidence.** Splits the text into overlapping 4-sentence passages and ranks them with BM25. Passages that give a number for the same thing as the claim ("billion tokens", "parameters") get a boost, so a passage with a different number for that quantity still ranks high.
+5. **Locate evidence.** Splits the text into overlapping 4-sentence passages and ranks them with BM25. Passages that give a number for the same thing as the claim ("billion tokens", "parameters") get a boost, so a passage with a different number for that quantity still ranks high. A similar number of the same thing (within a factor of 1.5, such as "1202-layer" for "1000 layers") gets a further boost. Each passage the judge sees runs two sentences past its window, because a result often follows its setup, and a passage whose sentences are mostly shown already (a repeated abstract) is skipped.
 6. **Judge.** The LLM gets the claim, the report's sentence and the top 3 passages, and returns JSON with a quote, a reason and a verdict. Code then checks the answer:
    - The quote must appear word for word in the source. A near copy (at least 90% similar, with the same numbers) is replaced by the real source text. Otherwise the model gets one retry, and after that the verdict becomes UNVERIFIABLE.
    - SUPPORTED needs the claim's numbers in the quote. Without them it becomes PARTIAL, or CONTRADICTED if the quote gives a different figure for the same thing.
@@ -179,10 +179,12 @@ The first full run scored 11/15. I fixed the judge until it reached 15/15, so th
 |---|---|---|
 | First run, before any change | **5/10** | 0/4 |
 | After fixes based on that run | 9/10 | 3/4 |
+| CPU run with second opinions | 8/10 | 2/4 |
+| After the CIFAR ranking fix | 9/10 | 3/4 |
 
-The 5/10 is the only clean held-out number. Once I changed the code based on these failures, the set became a development set. Its file header says so.
+The 5/10 is the only clean held-out number. Once I changed the code based on these failures, the set became a development set. Its file header says so. The 9/10 vs 8/10 rows differ in the GPU or CPU run as well as the code. The CIFAR fix was tuned on this set's CIFAR case, HN4, so that row is not held out either.
 
-**[sample_report.md](examples/sample_report.md)**: 19 claims with 8 citations, including one invented paper and one wrong year. The result was 14 SUPPORTED, 4 PARTIAL and 1 FABRICATED (73.7%). The invented paper is caught and the wrong year is flagged. Claim 16 is false, but it gets PARTIAL instead of CONTRADICTED (see known limits).
+**[sample_report.md](examples/sample_report.md)**: 19 claims with 8 citations, including one invented paper and one wrong year. The result is 17 SUPPORTED, 1 PARTIAL and 1 FABRICATED (89.5%). The invented paper is caught and the wrong year is flagged. Claim 16 is false, but it gets PARTIAL instead of CONTRADICTED (see known limits). Before the CIFAR ranking fix it was 14 SUPPORTED, 4 PARTIAL (73.7%). Of the three claims that changed, two are summary claims the quotes do back, and the third is "Only 36% of replications...", which the source states exactly. With second opinions on, the run took 8.8 minutes on the CPU.
 
 **Speed.** On the machine I built this on, the sample report takes a few minutes on a cold cache with qwen3-8b, and about 3 seconds cached.
 
@@ -192,17 +194,18 @@ The 5/10 is the only clean held-out number. Once I changed the code based on the
 - **An exact-number boost made ranking worse.** I first boosted passages that contained the claim's numbers. When the source states a different number, the deciding passage doesn't contain the claim's number, so the boost pushed it from 5th to 20th. Boosting the counted quantity instead fixed that.
 - **The verdict comes last.** The JSON schema now asks for the quote and the reason before the verdict. With the verdict first, the model picked an answer and then justified it.
 - **A second LLM check was removed.** I added a narrow follow-up question to confirm each CONTRADICTED verdict. On the eval its answers often disagreed with its own explanation, and it did worse than no check at all.
+- **The deciding sentence came after the matching ones.** In the ResNet paper, "We explore an aggressively deep model of over 1000 layers" matches a 1000-layer claim, and the result, "The testing result of this 1202-layer network is worse than that of our 110-layer network", comes four sentences later. Showing two more sentences after each passage and boosting similar numbers took that sentence from 23rd to 3rd for HN4, and HN4 went from UNSUPPORTED to CONTRADICTED. The first-place hits stayed at 13 of 17 labelled cases.
 - **The judge quoted the report.** Once it saw the report's sentence, it sometimes quoted that sentence instead of the source. The prompt now keeps "what the report says" and "what the source says" in separate sections.
 
 ## What didn't work
 
 **Embedding rerank.** I tested fusing BM25 with a local embedding model (nomic-embed-text-v1.5 in LM Studio) to find evidence phrased differently from the claim. It cut first-place evidence hits from 13 to 9 of the 17 labelled cases. The CIFAR passage it was meant to find only rose to 13th, still outside the top 3 the judge sees. Passage-level and best-sentence versions did worse. It was not merged.
 
-**Second opinion, as a vote.** With the 8B model it changed no verdict in either eval set (15/15 and 8/10, the same as one opinion) or in the sample report. It also didn't settle the two summary claims that flip between CPU and GPU runs: each run's second opinion agreed with its own first. Its re-reviews leaned towards CONTRADICTED and were mostly wrong when they did, so an unbacked CONTRADICTED now only counts as UNSUPPORTED. It stays on because it marks shaky verdicts for a person to check. On the CPU it added about 5 minutes to the sample report's 11.6, so turn it off when speed matters.
+**Second opinion, as a vote.** With the 8B model it changed no verdict in either eval set (15/15 and 8/10, the same as one opinion) or in the sample report. (The CIFAR ranking fix later brought the second set to 9/10.) It also didn't settle the two summary claims that flip between CPU and GPU runs: each run's second opinion agreed with its own first. Its re-reviews leaned towards CONTRADICTED and were mostly wrong when they did, so an unbacked CONTRADICTED now only counts as UNSUPPORTED. It stays on because it marks shaky verdicts for a person to check. On the CPU it added about 5 minutes to the sample report's 11.6, so turn it off when speed matters.
 
 ## Known limits
 
-- **BM25 only matches words.** If the deciding sentence is phrased differently from the claim, it may not reach the top 3. The CIFAR-10 claim in the sample report fails this way: the paper writes "10³-layer" and "worse than our 110-layer network", and that sentence ranks below 20th. An embedding rerank didn't fix it (see [What didn't work](#what-didnt-work)), so this one is still open.
+- **BM25 only matches words.** If the deciding sentence is phrased differently from the claim, it may not reach the top 3. The CIFAR-10 claim in the sample report still fails this way. It says "outperform shallower networks", the paper says "worse than our 110-layer network", and that passage ranks 8th (38th before the ranking fix). A shared token for comparison words ("outperform", "worse", "better than") didn't move it, and neither did an embedding rerank (see [What didn't work](#what-didnt-work)).
 - **The eval is small.** It has 25 cases and one 8B model, and part of it was used for tuning. Treat the numbers as a sanity check.
 - **PARTIAL vs SUPPORTED is a judgment call.** Loosely worded summary claims sometimes get PARTIAL where a person would say SUPPORTED.
 - **Open access only.** Paywalled papers are checked against their abstract, which often gives UNVERIFIABLE.

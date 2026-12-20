@@ -103,3 +103,42 @@ def test_passage_with_a_different_number_for_the_same_quantity_ranks_first():
     text = (filler + " All models were trained for a total of 300 billion tokens. " + filler)
     top = rank("Every model saw roughly 50 billion training tokens.", text, k=1)[0]
     assert "300 billion tokens" in top.text
+
+
+# --- similar numbers, extension, repeated sentences ----------------------------------------
+from claim_verifier.evidence import numbered  # noqa: E402
+
+
+def test_numbered_pairs_each_number_with_what_it_counts():
+    assert numbered("networks with more than 1000 layers") == {(1000.0, "layer")}
+    assert numbered("this 1202-layer network is worse") == {(1202.0, "layer"), (1202.0, "network")}
+    assert numbered("no numbers here") == set()
+
+
+def _filler(n, topic="layers"):
+    return " ".join(f"Sentence {i} talks about {topic} of 20 layers in general terms." for i in range(n))
+
+
+def test_a_similar_number_of_the_same_thing_outranks_a_different_one():
+    text = (_filler(8) + " We trained a 1202-layer network on the data. " + _filler(8, "depth")
+            + " We trained a 34-layer network on the data. " + _filler(8, "depth"))
+    top = rank("A network with 1000 layers was trained.", text, k=1)[0]
+    assert "1202-layer" in top.text
+
+
+def test_each_passage_runs_two_sentences_past_its_window():
+    """The deciding sentence often comes right after the ones that match the claim's words."""
+    text = (_filler(10, "speed") + " We explore a model of over 1000 layers. We set n to 200."
+            " It trains without difficulty. Its training error is low. There are open problems."
+            " The test result of this model is worse than the shallower one. " + _filler(10, "speed"))
+    top = rank("Models with over 1000 layers were explored.", text, k=1)[0]
+    assert "worse than the shallower one" in top.text
+
+
+def test_a_passage_whose_sentences_are_already_shown_is_skipped():
+    """Abstracts often appear twice in a paper's extracted text."""
+    abstract = ("Residual networks ease training. They reach 3.57% error on ImageNet. "
+                "We also analyse CIFAR-10 with 100 and 1000 layers. Depth matters for vision.")
+    text = abstract + " " + _filler(12, "speed") + " " + abstract + " " + _filler(12, "speed")
+    top = rank("Residual networks analysed CIFAR-10 with 1000 layers.", text, k=3)
+    assert sum("We also analyse CIFAR-10" in p.text for p in top) == 1   # the copy is not shown again

@@ -2,7 +2,9 @@
 
 The source text is flattened to single spaces (the same form the verbatim
 quote check uses), split into sentences, grouped into overlapping windows of
-a few sentences, and ranked against the claim with BM25.
+a few sentences, and ranked against the claim with BM25, plus boosts for
+numbers of the same quantity as the claim's. Each chosen passage is shown with
+two more sentences after it.
 """
 
 from __future__ import annotations
@@ -19,6 +21,9 @@ STRIDE = 2            # step between windows, so passages overlap by one sentenc
 MAX_SENTENCE = 600    # chars; longer "sentences" (tables, equations) are cut up
 TOP_K = 3
 QUANTITY_BONUS = 0.4  # x best BM25 score, per claim quantity (unit) a passage gives a number for
+CLOSE_BONUS = 0.4     # x best BM25 score, per claim quantity a passage gives a SIMILAR number for
+CLOSE_RATIO = 1.5     # "similar": within this factor ('1202-layer' for a claim of '1000 layers')
+EXTEND = 2            # sentences added after each chosen passage: results often follow the setup
 
 _UNITS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
           "fifteen sixteen seventeen eighteen nineteen").split()
@@ -98,6 +103,29 @@ def quantities(text: str) -> set[str]:
     return out
 
 
+def numbered(text: str) -> set[tuple[float, str]]:
+    """(value, unit) for each number and the words that follow it, as in quantities():
+    '1000 layers' -> {(1000.0, 'layer')}, 'a 1202-layer network' -> {(1202.0, 'layer')}."""
+    out: set[tuple[float, str]] = set()
+    for m in _NUM_UNIT_RE.finditer(words_to_digits(text)):
+        try:
+            value = float(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        for word in m.groups()[1:]:
+            if not word:
+                continue
+            word = _UNIT_ALIASES.get(word.lower(), word.lower())
+            if word in STOPWORDS or len(word) < 2:
+                break
+            out.add((value, _stem(word)))
+    return out
+
+
+def _close(a: float, b: float) -> bool:
+    return a > 0 and b > 0 and max(a, b) / min(a, b) <= CLOSE_RATIO
+
+
 def sentence_spans(text: str) -> list[tuple[int, int]]:
     """(start, end) of each sentence in `text` (already flattened)."""
     protected = _protect(text)           # same length: abbreviation dots are masked
@@ -137,7 +165,14 @@ def chunk(text: str, window: int = WINDOW, stride: int = STRIDE) -> list[Passage
 
 
 def rank(claim: str, text: str, k: int = TOP_K) -> list[Passage]:
-    """Top-k passages for `claim`, best first, skipping heavy overlaps."""
+    """Top-k passages for `claim`, best first.
+
+    Each chosen passage runs EXTEND sentences past its window, since the sentence that
+    settles a claim often follows the ones that match its words ("We explore ... over
+    1000 layers ..." then "The testing result of this 1202-layer network is worse ...").
+    A passage is skipped if it overlaps a chosen one, or if most of its sentences are
+    already shown: abstracts often appear twice in a paper's text.
+    """
     passages = chunk(text)
     if not passages:
         return []
@@ -146,24 +181,41 @@ def rank(claim: str, text: str, k: int = TOP_K) -> list[Passage]:
     if not query or not any(corpus):
         return passages[:k]
     scores = list(BM25Okapi(corpus).get_scores(query))
+    best = max(max(scores), 1e-9)
     # Boost passages that give a number for the same quantity as the claim,
     # whatever the value: "300 billion tokens" for a claim of "50 billion tokens".
     # (Boosting the claim's exact figures was measured to hurt: it pulls in
     # unrelated passages that happen to repeat the number.)
     units = quantities(claim)
     if units:
-        best = max(max(scores), 1e-9)
         for i, p in enumerate(passages):
             scores[i] += QUANTITY_BONUS * best * min(2, len(units & quantities(p.text)))
+    # And a further boost for a similar number of the same thing: in a paper where most
+    # passages mention some layer count, '1202-layer' is what a '1000 layers' claim is about.
+    claim_numbers = numbered(claim)
+    if claim_numbers:
+        for i, p in enumerate(passages):
+            found = numbered(p.text)
+            hits = sum(any(u == fu and _close(v, fv) for fv, fu in found) for v, u in claim_numbers)
+            scores[i] += CLOSE_BONUS * best * min(2, hits)
+
+    flat = flatten(text)
+    spans = sentence_spans(flat)
     order = sorted(range(len(passages)), key=lambda i: scores[i], reverse=True)
     chosen: list[Passage] = []
+    shown: set[str] = set()
     for i in order:
         p = passages[i]
         end = p.start + len(p.text)
-        overlaps = any(min(end, c.start + len(c.text)) - max(p.start, c.start) > 0.5 * len(p.text)
-                       for c in chosen)
-        if not overlaps:
-            chosen.append(Passage(text=p.text, score=round(float(scores[i]), 3), start=p.start))
+        after = [e for s0, e in spans if s0 >= end][:EXTEND]
+        end = after[-1] if after else end
+        if any(min(end, c.start + len(c.text)) - max(p.start, c.start) > 0.5 * (end - p.start) for c in chosen):
+            continue
+        sentences = [flat[s0:e].strip() for s0, e in spans if s0 >= p.start and e <= end]
+        if sentences and sum(x not in shown for x in sentences) / len(sentences) < 0.5:
+            continue
+        chosen.append(Passage(text=flat[p.start:end].strip(), score=round(float(scores[i]), 3), start=p.start))
+        shown.update(sentences)
         if len(chosen) == k:
             break
     return chosen
