@@ -58,6 +58,9 @@
       <label class="toggle" id="use-llm-label" title="Off: no LLM; only missing sources and missing text are judged (--no-llm)">
         <input type="checkbox" id="use-llm" checked> Judge with the LLM
       </label>
+      <label class="toggle" title="Re-judge PARTIAL and UNSUPPORTED verdicts independently; a disagreement gets a third look. Adds 1-2 LLM calls for those claims.">
+        <input type="checkbox" id="second-opinion" checked> Second opinion on borderline verdicts
+      </label>
     </div>
 
     <div class="row">

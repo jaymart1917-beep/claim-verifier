@@ -107,11 +107,21 @@ def build_prompt(claim: Claim, key: str, source: Source, text_kind: str, passage
 
 
 def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages: list[Passage],
-          source_text: str) -> Judgment:
-    """LLM verdict with the verbatim-quote check enforced (one retry)."""
+          source_text: str, review: int = 1) -> Judgment:
+    """LLM verdict with the verbatim-quote check enforced (one retry).
+
+    review 2 and 3 are independent re-judgments for second_opinion(): the same claim and
+    passages in another order, so the model reads them afresh (and the cache keeps each).
+    """
     if not passages:
         return Judgment(Verdict.UNVERIFIABLE, "No passages could be extracted from the source text.")
+    if review == 2:
+        passages = passages[::-1]
+    elif review == 3:
+        passages = passages[1:] + passages[:1]
     user = build_prompt(claim, key, source, text_kind, passages)
+    if review > 1:
+        user += f"\n\n(Independent review {review}: read every passage before deciding.)"
     flags: list[str] = []
     data: dict = {}
     for attempt in range(2):
@@ -171,3 +181,63 @@ def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages:
                             f"the claim. {reason}".strip(), "", flags + ["abstract only"])
         flags.append("abstract only")
     return Judgment(verdict, reason, quote, flags)
+
+
+# --- second opinion -------------------------------------------------------------------------
+# Loosely worded claims sit near the line between two verdicts, and the 8B judge can tip
+# either way (the same claim flipped between CPU and GPU runs at temperature 0). Those get
+# an independent second look; a disagreement gets a third, and the middle verdict wins.
+BORDERLINE = {Verdict.PARTIAL, Verdict.UNSUPPORTED}
+SCALE = [Verdict.SUPPORTED, Verdict.PARTIAL, Verdict.UNSUPPORTED, Verdict.CONTRADICTED]
+
+
+UNCONFIRMED = "contradiction rests on the judge's reading alone"
+
+
+def _rank(j: Judgment) -> int | None:
+    """Position on the support scale, or None for a judgment that can't vote.
+
+    Re-reviews lean towards CONTRADICTED (in the eval and the sample report most of their
+    CONTRADICTED votes were wrong), so one without differing figures votes as UNSUPPORTED.
+    """
+    if j.verdict == Verdict.CONTRADICTED and any(f.startswith(UNCONFIRMED) for f in j.flags):
+        return SCALE.index(Verdict.UNSUPPORTED)
+    if j.verdict in SCALE:
+        return SCALE.index(j.verdict)
+    if j.verdict == Verdict.UNVERIFIABLE and "abstract only" in j.flags:
+        return SCALE.index(Verdict.UNSUPPORTED)     # judge() renames UNSUPPORTED on abstracts
+    return None                                     # the quote check failed: no usable verdict
+
+
+def second_opinion(llm, claim: Claim, key: str, source: Source, text_kind: str,
+                   passages: list[Passage], source_text: str) -> Judgment:
+    """judge(), plus independent re-judgments when the first verdict is borderline."""
+    first = judge(llm, claim, key, source, text_kind, passages, source_text)
+    if first.verdict not in BORDERLINE or len(passages) < 2:
+        return first
+    second = judge(llm, claim, key, source, text_kind, passages, source_text, review=2)
+    if _rank(second) is None:
+        first.flags.append("second opinion could not quote the source: first verdict kept")
+        return first
+    if _rank(second) == _rank(first):
+        first.flags.append(f"second opinion agreed: {first.verdict.value}")
+        return first
+    third = judge(llm, claim, key, source, text_kind, passages, source_text, review=3)
+    opinions = [o for o in (first, second, third) if _rank(o) is not None]
+    names = ", ".join(o.verdict.value for o in (first, second, third))
+    if len(opinions) < 3:
+        first.flags.append(f"opinions differed ({names}) and one could not quote the source: "
+                           "first verdict kept, check by hand")
+        return first
+    middle = sorted(opinions, key=_rank)[1]
+    chosen = next(o for o in opinions if _rank(o) == _rank(middle))     # first opinion if it matches
+    agree = sum(_rank(o) == _rank(chosen) for o in opinions)
+    if chosen.verdict == Verdict.CONTRADICTED and _rank(chosen) != SCALE.index(Verdict.CONTRADICTED):
+        chosen = Judgment(Verdict.UNSUPPORTED, chosen.reason, "",
+                          [f for f in chosen.flags if not f.startswith(UNCONFIRMED)] +
+                          ["CONTRADICTED by the reviews without differing figures: counted as UNSUPPORTED"])
+        names += " (contradictions without differing figures count as UNSUPPORTED)"
+    chosen.flags.append(f"opinions differed ({names}): {chosen.verdict.value} by 2 of 3" if agree >= 2 else
+                        f"opinions differed ({names}): all three differ, kept the middle one, "
+                        f"{chosen.verdict.value}; check by hand")
+    return chosen

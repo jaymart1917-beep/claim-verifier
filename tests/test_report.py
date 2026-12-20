@@ -96,3 +96,14 @@ def test_claim_number_column_never_wraps():
     assert '<th class="num">#</th>' in page
     css = page[page.index("td.num,th.num{"):].split("}", 1)[0]
     assert "white-space:nowrap" in css and "min-width:3.5em" in css
+
+
+def test_second_opinions_are_summed_up_under_the_score():
+    result = make_result()
+    assert "second opinion" not in render_markdown(result)
+    result.results[0].flags.append("second opinion agreed: PARTIAL")
+    result.results[1].flags.append("opinions differed (PARTIAL, SUPPORTED, SUPPORTED): SUPPORTED by 2 of 3")
+    result.results[2].flags.append("opinions differed (A, B, C): all three differ, kept the middle one, B; check by hand")
+    line = "3 borderline verdicts got a second opinion: 1 agreed, 1 settled 2 of 3, 1 unsettled: check by hand."
+    assert line in render_markdown(result)
+    assert f'<div class="meta">{line}</div>' in render_html(result)

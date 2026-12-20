@@ -83,6 +83,8 @@ def _run_judge(args, cfg, t0, write: bool = False) -> int:
 
 def run_check(args) -> int:
     cfg = load_config(args.config, refresh=args.refresh)
+    if getattr(args, "no_second_opinion", False):
+        cfg.llm_second_opinion = False
     if args.no_llm:
         cfg.extract_use_llm = "never"
     t0 = time.perf_counter()

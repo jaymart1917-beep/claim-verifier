@@ -1,7 +1,7 @@
 """One check, run in its own process so the window stays responsive and Cancel
 can stop it at once. Progress goes to stdout as one JSON object per line.
 
-    python -m claim_verifier.desktop.worker --input report.md --out runs/123 [--refresh] [--no-llm]
+    python -m claim_verifier.desktop.worker --input report.md --out runs/123 [--refresh] [--no-llm] [--no-second-opinion]
 
 The steps are the ones pipeline.verify() takes, in the same order, using the
 same functions. Only the progress events are new.
@@ -87,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--refresh", action="store_true")
     p.add_argument("--no-llm", action="store_true")
+    p.add_argument("--no-second-opinion", action="store_true")
     p.add_argument("--config")
     args = p.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
@@ -97,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.perf_counter()
     try:
         cfg = load_config(args.config, refresh=args.refresh)
+        cfg.llm_second_opinion = cfg.llm_second_opinion and not args.no_second_opinion
         res = run_check(Path(args.input), Path(args.out), cfg, use_llm=not args.no_llm, emit=emit)
     except Exception as e:  # the window shows this; the process just ends
         emit({"type": "error", "message": f"{type(e).__name__}: {e}"})

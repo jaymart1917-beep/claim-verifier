@@ -27,6 +27,10 @@ prompt_suffix = "/no_think"
 # with its own defaults. Example: "--gpu off --parallel 1" runs it on the CPU, which can
 # be faster than a GPU with slow Vulkan support. Machine-specific: set it in config.local.toml.
 load_args = ""
+# PARTIAL and UNSUPPORTED verdicts get an independent second opinion (the passages in
+# another order); if the two differ, a third breaks the tie. Costs 1-2 extra LLM calls
+# for those claims only.
+second_opinion = true
 
 [extract]
 # "auto": use the LLM to split compound sentences when LM Studio is reachable.

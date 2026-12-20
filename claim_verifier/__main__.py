@@ -25,6 +25,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="stop after this stage and print its output (default: full)")
     c.add_argument("--no-llm", action="store_true", help="never call the LLM (deterministic extraction)")
     c.add_argument("--refresh", action="store_true", help="ignore cached results and refetch")
+    c.add_argument("--no-second-opinion", action="store_true",
+                   help="don't re-judge borderline (PARTIAL/UNSUPPORTED) verdicts")
     c.add_argument("--config", help="path to a config.toml (default: ./config.toml or the repo's)")
     return p
 

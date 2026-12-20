@@ -106,8 +106,10 @@ function syncLLMToggle() {
   const t = $("use-llm");
   if (state.lm && !state.lm.up && !t.dataset.touched) t.checked = false;
   if (state.lm && state.lm.ready && !t.dataset.touched) t.checked = true;
+  syncSecondOpinion();
 }
-$("use-llm").addEventListener("change", (e) => { e.target.dataset.touched = "1"; });
+$("use-llm").addEventListener("change", (e) => { e.target.dataset.touched = "1"; syncSecondOpinion(); });
+function syncSecondOpinion() { $("second-opinion").disabled = !$("use-llm").checked; }
 $("lm").addEventListener("click", refreshLM);
 
 // ---- choosing the report ----------------------------------------------------------------
@@ -183,7 +185,7 @@ $("check").addEventListener("click", async () => {
   $("check-note").hidden = true;
   const source = state.tab === "paste" ? { kind: "paste", text: $("paste").value } : state.file;
   $("check").disabled = true;
-  const r = await api().start_check(source, $("use-cache").checked, $("use-llm").checked);
+  const r = await api().start_check(source, $("use-cache").checked, $("use-llm").checked, $("second-opinion").checked);
   if (!r.ok) { updateCheck(); return showError(r.error); }
   Object.assign(run, { started: Date.now(), pairs: 0, done: 0, claims: 0 });
   $("run-title").textContent = `Checking ${r.name}`;
@@ -267,7 +269,8 @@ async function loadHistory() {
   $("history-empty").hidden = runs.length > 0;
   for (const r of runs) {
     const tr = document.createElement("tr");
-    const mode = (r.use_llm ? "LLM" : "no LLM") + (r.use_cache ? "" : ", refresh");
+    const mode = (r.use_llm ? "LLM" : "no LLM") + (r.use_cache ? "" : ", refresh")
+      + (r.use_llm && r.second_opinion === false ? ", one opinion" : "");
     const status = r.status === "done" && !r.has_report ? "report missing" : r.status;
     tr.innerHTML = `<td>${escHtml(r.name)}</td><td>${escHtml(fmtDate(r.created))}</td>
       <td class="r">${scoreText(r)}</td><td class="r">${r.claims || "–"}</td>

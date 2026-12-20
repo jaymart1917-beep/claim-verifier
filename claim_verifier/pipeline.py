@@ -17,7 +17,7 @@ from .evidence import rank
 from .extract import Extraction, extract
 from .http import Http
 from .ingest import read_report
-from .judge import judge, precheck
+from .judge import judge, precheck, second_opinion
 from .llm import LLM
 from .models import Citation, Claim, ClaimResult, Source, Verdict
 from .resolve import Resolver
@@ -71,7 +71,8 @@ def judge_pair(ctx: Context, claim: Claim, citation: Citation) -> ClaimResult:
         if ctx.llm is None:
             result.flags.append(f"not judged: LM Studio not reachable at {ctx.cfg.llm_base_url}")
             return result
-        pre = judge(ctx.llm, claim, citation.key, src, text.kind, result.passages, text.text)
+        decide = second_opinion if ctx.cfg.llm_second_opinion else judge
+        pre = decide(ctx.llm, claim, citation.key, src, text.kind, result.passages, text.text)
     result.verdict, result.reason, result.quote = pre.verdict, pre.reason, pre.quote
     result.flags += pre.flags
     return result

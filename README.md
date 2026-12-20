@@ -66,6 +66,7 @@ The rule throughout is to use plain code wherever it can do the job. The LLM doe
    - SUPPORTED needs the claim's numbers in the quote. Without them it becomes PARTIAL, or CONTRADICTED if the quote gives a different figure for the same thing.
    - A CONTRADICTED verdict without a number mismatch is flagged for a manual check.
    - If only the abstract was available and it doesn't mention the claim, the verdict is UNVERIFIABLE. The full paper might still say it.
+   - **Second opinion.** A PARTIAL or UNSUPPORTED verdict is judged again, independently, with the passages in reverse order. If the two disagree, a third review breaks the tie and the middle verdict wins. A CONTRADICTED vote without a differing figure counts as UNSUPPORTED. The report says which verdicts were re-judged and flags any that stayed unsettled. Turn it off with `--no-second-opinion`, the app's toggle, or `second_opinion = false` in the config.
 7. **Report.** Writes Markdown and a single HTML file. Each has the score, a colour-coded table, the quote highlighted in its passage, metadata mismatches and links to each source.
 
 Every successful HTTP response, extracted text and LLM answer is cached in SQLite, so a second run on the same report takes seconds.
@@ -196,6 +197,8 @@ The 5/10 is the only clean held-out number. Once I changed the code based on the
 ## What didn't work
 
 **Embedding rerank.** I tested fusing BM25 with a local embedding model (nomic-embed-text-v1.5 in LM Studio) to find evidence phrased differently from the claim. It cut first-place evidence hits from 13 to 9 of the 17 labelled cases. The CIFAR passage it was meant to find only rose to 13th, still outside the top 3 the judge sees. Passage-level and best-sentence versions did worse. It was not merged.
+
+**Second opinion, as a vote.** With the 8B model it changed no verdict in either eval set (15/15 and 8/10, the same as one opinion) or in the sample report. It also didn't settle the two summary claims that flip between CPU and GPU runs: each run's second opinion agreed with its own first. Its re-reviews leaned towards CONTRADICTED and were mostly wrong when they did, so an unbacked CONTRADICTED now only counts as UNSUPPORTED. It stays on because it marks shaky verdicts for a person to check. On the CPU it added about 5 minutes to the sample report's 11.6, so turn it off when speed matters.
 
 ## Known limits
 

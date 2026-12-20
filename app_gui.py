@@ -204,7 +204,8 @@ class Api:
         return {"ok": True, "path": str(path), "name": name, "saved": str(path.relative_to(ROOT))}
 
     # --- running a check ---------------------------------------------------------------
-    def start_check(self, source: dict, use_cache: bool = True, use_llm: bool = True) -> dict:
+    def start_check(self, source: dict, use_cache: bool = True, use_llm: bool = True,
+                    second_opinion: bool = True) -> dict:
         from claim_verifier.desktop import service
         if self._run is not None and self._run.running:
             return {"ok": False, "error": "A check is already running."}
@@ -213,7 +214,7 @@ class Api:
             return prep
         try:
             self._run = service.CheckRun(Path(prep["path"]), prep["name"], use_cache=bool(use_cache),
-                                         use_llm=bool(use_llm))
+                                         use_llm=bool(use_llm), second_opinion=bool(second_opinion))
         except OSError as e:
             log_error("start_check", e)
             return {"ok": False, "error": f"Could not start the check: {e}"}

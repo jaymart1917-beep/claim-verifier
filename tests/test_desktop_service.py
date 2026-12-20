@@ -123,6 +123,8 @@ def test_worker_flags_follow_the_toggles(tmp_path, monkeypatch):
     service.CheckRun(tmp_path / "r.md", "r.md")
     assert "--refresh" in calls[0] and "--no-llm" in calls[0]
     assert "--refresh" not in calls[1] and "--no-llm" not in calls[1]
+    service.CheckRun(tmp_path / "r.md", "r.md", second_opinion=False)
+    assert "--no-second-opinion" in calls[2] and "--no-second-opinion" not in calls[1]
     assert calls[1][1:3] == ["-m", "claim_verifier.desktop.worker"]
 
 

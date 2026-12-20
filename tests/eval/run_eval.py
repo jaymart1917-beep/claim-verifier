@@ -183,10 +183,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cases", default=str(HERE / "cases.jsonl"),
                     help="cases file (cases.jsonl; heldout.jsonl was held out until its first run, see its header)")
     ap.add_argument("--refresh", action="store_true", help="ignore the cache")
+    ap.add_argument("--config", help="use another config file (config.local.toml next to it is merged too)")
     ap.add_argument("--json", help="also write per-case results to this file")
     args = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):    # Windows pipes default to cp1252; papers have β, ×, ≥
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    cfg = load_config(refresh=args.refresh)
+    cfg = load_config(args.config, refresh=args.refresh)
     cases = load_cases(Path(args.cases))
     print(f"{len(cases)} cases from {Path(args.cases).name}, stage: {args.stage}")
     t0 = time.perf_counter()

@@ -88,6 +88,22 @@ def _md(text: str) -> str:
     return (text or "").replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;").replace("\n", " ")
 
 
+def second_opinion_note(result) -> str:
+    """One line on the borderline verdicts that got a second opinion, or ""."""
+    flags = [f for r in result.results for f in r.flags]
+    agreed = sum(f.startswith("second opinion agreed") for f in flags)
+    settled = sum(f.startswith("opinions differed") and "by 2 of 3" in f for f in flags)
+    unsure = sum(f.startswith("opinions differed") and "check by hand" in f for f in flags)
+    unsure += sum(f.startswith("second opinion could not quote") for f in flags)
+    total = agreed + settled + unsure
+    if not total:
+        return ""
+    parts = [f"{agreed} agreed" if agreed else "", f"{settled} settled 2 of 3" if settled else "",
+             f"{unsure} unsettled: check by hand" if unsure else ""]
+    return (f"{total} borderline verdict{'s' if total != 1 else ''} got a second opinion: "
+            + ", ".join(x for x in parts if x) + ".")
+
+
 def render_markdown(result) -> str:
     counts, judged, total = _summary(result)
     out = [f"# Claim verification: {_md(result.report_path.name)}", ""]
@@ -95,6 +111,8 @@ def render_markdown(result) -> str:
     out += [f"{score} ({counts.get('SUPPORTED', 0)} of {judged} judged; {total} claims in total)", ""]
     out += [f"Generated {_when(result)} · judge model: {result.model or 'none'} · "
             f"claim extraction: {'LLM' if result.extraction.used_llm else 'deterministic'}", ""]
+    if second_opinion_note(result):
+        out += [second_opinion_note(result), ""]
     out += ["| Verdict | Claims |", "|---|---:|"]
     out += [f"| {ICON[v]} {v} | {counts[v]} |" for v in [o.value for o in ORDER] + [NOT_JUDGED] if counts.get(v)]
     out.append("")
@@ -309,6 +327,7 @@ def render_html(result) -> str:
 <body><main>
 <h1>Claim verification: {name}</h1>
 <div class="meta">Generated {_when(result)} · judge model: {_e(result.model or "none")} · claim extraction: {"LLM" if result.extraction.used_llm else "deterministic"}</div>
+{f'<div class="meta">{_e(second_opinion_note(result))}</div>' if second_opinion_note(result) else ""}
 <div class="summary"><div class="score">{score}<small>of judged claims supported ({counts.get("SUPPORTED", 0)} of {judged} judged; {total} claims)</small></div>
 <div style="flex:1;min-width:260px"><div class="bar" role="img" aria-label="{_e(", ".join(f"{v} {counts[v]}" for v in present))}">{bar}</div>
 <div class="legend">{filters}</div><div class="muted" style="margin-top:6px">Click a verdict to hide or show those claims.</div></div></div>

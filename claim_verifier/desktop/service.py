@@ -88,6 +88,7 @@ class Run:
     created: str                  # ISO time
     use_cache: bool = True
     use_llm: bool = True
+    second_opinion: bool = True
     status: str = "running"       # running | done | failed | cancelled
     score: float | None = None
     claims: int = 0
@@ -147,14 +148,16 @@ class CheckRun:
     """A check running in a worker process. Read progress with events()."""
 
     def __init__(self, input_path: Path, name: str, use_cache: bool = True, use_llm: bool = True,
-                 extra_args: list[str] | None = None, module: str = "claim_verifier.desktop.worker"):
+                 extra_args: list[str] | None = None, module: str = "claim_verifier.desktop.worker",
+                 second_opinion: bool = True):
         self.run = Run(id=_stamp(), name=name, input=str(input_path), created=datetime.now().isoformat(),
-                       use_cache=use_cache, use_llm=use_llm)
+                       use_cache=use_cache, use_llm=use_llm, second_opinion=second_opinion)
         self.run.run_dir.mkdir(parents=True, exist_ok=True)
         args = [_worker_python(), "-m", module,
                 "--input", str(input_path), "--out", str(self.run.run_dir)]
         args += [] if use_cache else ["--refresh"]
         args += [] if use_llm else ["--no-llm"]
+        args += [] if second_opinion else ["--no-second-opinion"]
         args += extra_args or []
         self._q: queue.Queue = queue.Queue()
         self.cancelled = False
