@@ -120,3 +120,39 @@ def test_save_settings_writes_local_config_and_keeps_an_unchanged_cache_path(tmp
     api.save_settings("qwen/qwen3-8b", "me@example.org", str(tmp_path / "other" / "c.sqlite"))
     assert tomllib.loads(local.read_text(encoding="utf-8"))["general"]["cache_path"].endswith("c.sqlite")
     assert api.save_settings("m", "not-an-email", "")["ok"] is False
+
+
+def _instance_fakes(locks, windows, still_open=(True,)):
+    """What each create(), find_window() and is_open() call returns, in turn."""
+    import app_gui
+    locks, windows, opens, focused, slept = iter(locks), iter(windows), iter(still_open), [], []
+    return (app_gui.claim_instance, dict(create=lambda: next(locks), find_window=lambda: next(windows, 0),
+                                         focus=focused.append, is_open=lambda h: next(opens, True),
+                                         sleep=slept.append, timeout=1.0, settle=0.5), focused, slept)
+
+
+def test_first_copy_starts():
+    claim, kw, focused, slept = _instance_fakes([True], [])
+    assert claim(**kw) is True and focused == [] and slept == []
+
+
+def test_second_copy_brings_the_open_window_forward():
+    claim, kw, focused, _ = _instance_fakes([False], [42])
+    assert claim(**kw) is False and focused == [42]
+
+
+def test_relaunch_while_the_old_copy_closes_waits_then_starts():
+    """The bug: the old copy still held the lock with its window gone, so nothing opened."""
+    claim, kw, focused, slept = _instance_fakes([False, False, False, True], [0, 0, 0])
+    assert claim(**kw) is True and focused == [] and len(slept) == 3
+
+
+def test_relaunch_while_the_old_window_is_still_closing_starts_once_it_is_gone():
+    """Seen live: the old window still existed for a moment, so the new copy 'focused' it and quit."""
+    claim, kw, focused, slept = _instance_fakes([False, True], [42], still_open=[False])
+    assert claim(**kw) is True and focused == []
+
+
+def test_a_stuck_copy_without_a_window_does_not_block_forever():
+    claim, kw, focused, slept = _instance_fakes([False] * 100, [])
+    assert claim(**kw) is True and sum(slept) >= 1.0 and focused == []

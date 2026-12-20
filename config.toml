@@ -13,7 +13,9 @@ retries = 3
 min_interval = 1.0
 
 [llm]
-base_url = "http://localhost:1234/v1"
+# 127.0.0.1, not localhost: on Windows, localhost tries IPv6 first, and LM Studio
+# only listens on IPv4, which adds about 2 seconds to every request.
+base_url = "http://127.0.0.1:1234/v1"
 model = "qwen/qwen3-8b"
 temperature = 0.0
 timeout = 180

@@ -16,7 +16,7 @@ class Config:
     http_timeout: float = 25
     http_retries: int = 3
     http_min_interval: float = 1.0
-    llm_base_url: str = "http://localhost:1234/v1"
+    llm_base_url: str = "http://127.0.0.1:1234/v1"
     llm_model: str = "local-model"
     llm_temperature: float = 0.0
     llm_timeout: float = 180
@@ -65,7 +65,7 @@ def load_config(path: str | Path | None = None, **overrides) -> Config:
         http_timeout=h.get("timeout", 25),
         http_retries=h.get("retries", 3),
         http_min_interval=h.get("min_interval", 1.0),
-        llm_base_url=l.get("base_url", "http://localhost:1234/v1").rstrip("/"),
+        llm_base_url=l.get("base_url", "http://127.0.0.1:1234/v1").rstrip("/"),
         llm_model=l.get("model", "local-model"),
         llm_temperature=l.get("temperature", 0.0),
         llm_timeout=l.get("timeout", 180),

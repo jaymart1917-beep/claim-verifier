@@ -23,12 +23,13 @@ class LLM:
         self.cfg = cfg
         self.cache = cache
         self.base = cfg.llm_base_url
+        self.http = requests.Session()   # one kept-alive connection for every call
         self._model: str | None = None if cfg.llm_model in ("", "auto", "local-model") else cfg.llm_model
 
     # --- availability ------------------------------------------------------
     def loaded_models(self) -> list[str]:
         try:
-            r = requests.get(f"{self.base}/models", timeout=3)
+            r = self.http.get(f"{self.base}/models", timeout=3)
             r.raise_for_status()
             ids = [m.get("id", "") for m in r.json().get("data", [])]
         except (requests.RequestException, ValueError):
@@ -87,7 +88,7 @@ class LLM:
 
     def _post(self, payload: dict) -> str | None:
         try:
-            r = requests.post(f"{self.base}/chat/completions", json=payload, timeout=self.cfg.llm_timeout)
+            r = self.http.post(f"{self.base}/chat/completions", json=payload, timeout=self.cfg.llm_timeout)
         except requests.RequestException as e:
             raise LLMError(f"LM Studio request failed: {e}") from e
         if r.status_code == 400 and "response_format" in payload:

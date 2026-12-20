@@ -2,7 +2,7 @@
 // The page draws; Python (app_gui.Api) does the work. Calls return promises.
 const $ = (id) => document.getElementById(id);
 const api = () => window.pywebview.api;
-const state = { file: null, lm: null, tab: "file" };
+const state = { file: null, lm: null, tab: "file", lmBusy: null };
 
 // ---- screens ------------------------------------------------------------------------
 function show(screen) {
@@ -19,6 +19,13 @@ function toast(msg, bad = false) {
   t.textContent = msg; t.className = "toast" + (bad ? " bad" : ""); t.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 7000 : 4500);
 }
+// "73.7%", or "0% of 1 judged" when some claims weren't judged (no-LLM runs, failed lookups).
+function scoreText(run, long = false) {
+  if (run.score === null || run.score === undefined) return long ? "no score" : "–";
+  const judged = run.claims - ((run.counts || {})["NOT JUDGED"] || 0);
+  if (judged < run.claims) return long ? `${run.score}% of ${judged} judged claims supported` : `${run.score}% of ${judged} judged`;
+  return long ? `${run.score}% supported` : `${run.score}%`;
+}
 const fmtDate = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 for (const b of document.querySelectorAll("nav button")) b.addEventListener("click", () => show(b.dataset.screen));
 
@@ -34,11 +41,12 @@ async function refreshLM() {
   renderLMHelp(st);
   syncLLMToggle();
   fillModelList();
+  return st;
 }
 
 function renderLMHelp(st) {
   const box = $("lm-help");
-  if (st.ready) { box.hidden = true; return; }
+  if (st.ready) { box.hidden = true; box.innerHTML = ""; return; }
   box.hidden = false;
   box.className = "banner " + (st.up ? "warn" : "bad");
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -62,18 +70,35 @@ function renderLMHelp(st) {
       Or turn off <b>Judge with the LLM</b> to check without it.</p>`;
   }
   $("lm-recheck")?.addEventListener("click", refreshLM);
-  $("lm-start")?.addEventListener("click", () => runLms("lm_start", "Starting the LM Studio server…"));
-  $("lm-load")?.addEventListener("click", () => runLms("lm_load", "Loading the model. This can take a minute…"));
+  $("lm-start")?.addEventListener("click", () => runLms("lm_start", "Starting the LM Studio server…", (s) => s.up, 20));
+  $("lm-load")?.addEventListener("click", () => runLms("lm_load", "Loading the model. This can take a minute…", (s) => s.ready, 120));
+  if (state.lmBusy) {
+    for (const b of box.querySelectorAll("button")) b.disabled = true;
+    box.insertAdjacentHTML("beforeend", `<p class="small" id="lm-busy">${escText(state.lmBusy)}</p>`);
+  }
 }
 
-async function runLms(method, label) {
-  const box = $("lm-help");
-  for (const b of box.querySelectorAll("button")) b.disabled = true;
-  box.insertAdjacentHTML("beforeend", `<p class="small" id="lm-busy">${label}</p>`);
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const escText = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+// Run an lms command, then keep checking until LM Studio answers: the server takes a few
+// seconds to come up after "lms server start", so one check straight away isn't enough.
+async function runLms(method, label, done, seconds) {
+  state.lmBusy = label;
+  renderLMHelp(state.lm);
   const r = await api()[method]();
-  $("lm-busy")?.remove();
-  await refreshLM();
-  if (!r.ok) box.insertAdjacentHTML("beforeend", `<p class="small">${r.message.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]))}</p>`);
+  let st = await refreshLM();
+  const t0 = Date.now();                          // by the clock: each status check takes time too
+  while (r.ok && !done(st) && Date.now() - t0 < seconds * 1000) {
+    await sleep(1000);
+    state.lmBusy = `${label} Waiting for LM Studio (${Math.round((Date.now() - t0) / 1000)}s)…`;
+    st = await refreshLM();
+  }
+  state.lmBusy = null;
+  st = await refreshLM();
+  if (done(st)) return toast(method === "lm_start" ? "LM Studio's server is running." : `${st.model} is loaded.`);
+  const msg = r.ok ? `LM Studio didn't answer within ${seconds} seconds. Start it from the LM Studio app.` : r.message;
+  $("lm-help").insertAdjacentHTML("beforeend", `<p class="small">${escText(msg)}</p>`);
 }
 
 function syncLLMToggle() {
@@ -205,8 +230,9 @@ function finishRun(e) {
     $("run-bar").style.width = "100%";
     $("run-title").textContent = `Checked ${r.name}`;
     const counts = Object.entries(r.counts || {}).map(([k, n]) => `<span class="count">${escHtml(k)} ${n}</span>`).join("");
+    const judged = r.claims - ((r.counts || {})["NOT JUDGED"] || 0);
     box.innerHTML = `<div class="result-card"><div class="score">${r.score === null ? "–" : r.score + "%"}</div>
-      <div class="muted">of judged claims supported · ${r.claims} claims · ${r.seconds}s</div>
+      <div class="muted">of ${judged < r.claims ? `the ${judged} judged` : "judged"} claims supported · ${r.claims} claims · ${r.seconds}s</div>
       <div class="counts">${counts}</div>
       <div class="row"><button class="btn primary" id="view-report" type="button">View report</button>
       <button class="btn" id="again" type="button">Check another report</button></div></div>`;
@@ -244,7 +270,7 @@ async function loadHistory() {
     const mode = (r.use_llm ? "LLM" : "no LLM") + (r.use_cache ? "" : ", refresh");
     const status = r.status === "done" && !r.has_report ? "report missing" : r.status;
     tr.innerHTML = `<td>${escHtml(r.name)}</td><td>${escHtml(fmtDate(r.created))}</td>
-      <td class="r">${r.score === null ? "–" : r.score + "%"}</td><td class="r">${r.claims || "–"}</td>
+      <td class="r">${scoreText(r)}</td><td class="r">${r.claims || "–"}</td>
       <td>${mode}</td><td class="status-${escHtml(r.status)}">${escHtml(status)}</td>`;
     if (r.error) tr.title = r.error;
     if (r.has_report) { tr.className = "open"; tr.addEventListener("click", () => openReport(r.id, "history")); }
@@ -258,10 +284,7 @@ async function openReport(id, from) {
   if (!r.ok) return toast(r.error, true);
   Object.assign(report, { run: r.run, from });
   $("report-name").textContent = r.run.name;
-  const judged = r.run.claims - ((r.run.counts || {})["NOT JUDGED"] || 0);
-  const score = r.run.score === null ? "no score"
-    : judged < r.run.claims ? `${r.run.score}% of ${judged} judged claims supported` : `${r.run.score}% supported`;
-  const parts = [fmtDate(r.run.created), score,
+  const parts = [fmtDate(r.run.created), scoreText(r.run, true),
                  `${r.run.claims} claims`, r.run.use_llm ? r.run.model || "LLM" : "no LLM"];
   $("report-meta").textContent = "· " + parts.join(" · ");
   $("report-frame").srcdoc = r.html;

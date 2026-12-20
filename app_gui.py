@@ -17,6 +17,7 @@ import ctypes
 import os
 import json
 import sys
+import time
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,22 +53,78 @@ def message_box(text: str) -> None:
         pass
 
 
-def focus_running_instance() -> bool:
-    """True if the app is already open (a second double-click): bring it forward."""
-    try:
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)   # reliable GetLastError
-        u32 = ctypes.windll.user32
-        k32.CreateMutexW.restype = ctypes.c_void_p
-        focus_running_instance.mutex = k32.CreateMutexW(None, False, f"Local\\{APP_ID}")  # held until exit
-        if ctypes.get_last_error() != 183:               # ERROR_ALREADY_EXISTS
-            return False
-        hwnd = u32.FindWindowW(None, TITLE)
+def claim_instance(create, find_window, focus, is_open=lambda hwnd: True, sleep=time.sleep,
+                   timeout: float = 8.0, settle: float = 1.0) -> bool:
+    """True if this process should open the window.
+
+    create() takes the one-per-user lock and says whether it got it. If another copy
+    holds it, wait: a copy that is still closing lets go within a few seconds (then
+    start), and one that is starting shows its window (then bring it forward). A window
+    found while its copy is closing goes away within the settle time, so it is only
+    brought forward if it is still open after that. If neither happens, start anyway
+    rather than doing nothing.
+    """
+    waited = 0.0
+    while True:
+        if create():
+            return True
+        hwnd = find_window()
         if hwnd:
-            u32.ShowWindow(hwnd, 9)                      # SW_RESTORE
-            u32.SetForegroundWindow(hwnd)
+            sleep(settle)
+            waited += settle
+            if is_open(hwnd):
+                focus(hwnd)
+                return False
+            continue
+        if waited >= timeout:
+            return True
+        sleep(0.25)
+        waited += 0.25
+
+
+class _Win32Instance:
+    """The Windows side of claim_instance: a named mutex and the app's window."""
+
+    def __init__(self):
+        self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)   # reliable GetLastError
+        self.u32 = ctypes.windll.user32
+        self.k32.CreateMutexW.restype = ctypes.c_void_p
+        self.k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        self.handle = None                                           # held until exit
+
+    def create(self) -> bool:
+        if self.handle:
+            self.k32.CloseHandle(self.handle)                        # or our own handle keeps it alive
+        self.handle = self.k32.CreateMutexW(None, False, f"Local\\{APP_ID}")
+        return ctypes.get_last_error() != 183                        # ERROR_ALREADY_EXISTS
+
+    def find_window(self) -> int:
+        hwnd = self.u32.FindWindowW(None, TITLE)
+        if not hwnd:
+            return 0
+        cls = ctypes.create_unicode_buffer(256)
+        self.u32.GetClassNameW(hwnd, cls, 256)
+        return hwnd if cls.value.startswith("WindowsForms10") else 0   # pywebview's window, not a stray title
+
+    def is_open(self, hwnd: int) -> bool:
+        return bool(self.u32.IsWindow(hwnd) and self.u32.IsWindowVisible(hwnd))
+
+    def focus(self, hwnd: int) -> None:
+        self.u32.ShowWindow(hwnd, 9)                                 # SW_RESTORE
+        self.u32.SetForegroundWindow(hwnd)
+
+
+_instance: _Win32Instance | None = None
+
+
+def should_start() -> bool:
+    global _instance
+    try:
+        _instance = _Win32Instance()
+        return claim_instance(_instance.create, _instance.find_window, _instance.focus, _instance.is_open)
+    except Exception as e:                                           # never block the app on this
+        log_error("single instance", e)
         return True
-    except Exception:
-        return False
 
 
 def set_window_icon(window) -> None:
@@ -252,7 +309,7 @@ def main() -> None:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     except Exception:
         pass
-    if focus_running_instance():
+    if not should_start():
         return
     try:
         import webview
