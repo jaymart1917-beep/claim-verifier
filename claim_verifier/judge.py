@@ -3,15 +3,18 @@
 The LLM only chooses between SUPPORTED, PARTIAL, UNSUPPORTED and
 CONTRADICTED. FABRICATED and UNVERIFIABLE are decided by code beforehand.
 Every verdict that leans on the source must come with a quote that is found
-verbatim in the source text; otherwise the judge gets one retry, then the
-verdict is downgraded to UNVERIFIABLE.
+verbatim in the source text; otherwise the judge gets one retry, then picks a
+sentence by number, and if that fails too the verdict becomes UNVERIFIABLE.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .evidence import figures, quantities, tokenize
+import re
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+from .evidence import figures, flatten, numbered, quantities, sentence_spans, tokenize
 from .models import Claim, Passage, ResolveStatus, Source, Verdict
 from .verbatim import check_quote, snap_quote
 
@@ -78,12 +81,55 @@ def _one_edit(a: str, b: str) -> bool:
 
 
 def _rounds_to(precise: str, rounded: str) -> bool:
-    """'3.57' rounds to '3.6', '28.41' to '28.4': a less precise figure, not a different one."""
+    """'3.57' rounds to '3.6', '1.97' to '2': a less precise figure, not a different one.
+    (Half up, as people round: Python's round() would take 2.5 to 2.)"""
     try:
         places = len(rounded.split(".")[1]) if "." in rounded else 0
-        return len(precise) > len(rounded) and round(float(precise), places) == float(rounded)
-    except ValueError:
+        step = Decimal(1).scaleb(-places)
+        return len(precise) > len(rounded) and \
+            Decimal(precise).quantize(step, rounding=ROUND_HALF_UP) == Decimal(rounded)
+    except (InvalidOperation, ValueError):
         return False
+
+
+def missing_figures(claim_text: str, evidence: str) -> set[str]:
+    """The claim's figures the evidence doesn't give, counting a more precise figure that
+    rounds to the claim's as given ('roughly 2%' for 1.97%)."""
+    found = figures(evidence)
+    return {c for c in figures(claim_text) - found if not any(_rounds_to(q, c) for q in found)}
+
+
+def unit_conflict(claim_text: str, quote: str, missing: set[str]) -> str | None:
+    """A missing claim figure whose counted thing the quote gives a different number for:
+    '110 million parameters' against '340M parameters'. Returns 'claim vs quote', or None."""
+    quote_nums = numbered(quote)
+    for value, unit in sorted(numbered(claim_text)):
+        if _fig(value) not in missing:
+            continue
+        for q_value, q_unit in sorted(quote_nums):
+            if q_unit == unit and q_value != value:
+                return f"{_fig(value)} vs {_fig(q_value)} {unit}"
+    return None
+
+
+def _fig(value: float) -> str:
+    return f"{value:g}" if value != int(value) else str(int(value))
+
+
+def quote_sentences(source_text: str, quote: str) -> str:
+    """The whole sentence(s) the quote comes from. The judge often quotes part of a
+    sentence, leaving out a figure the claim names ('Compared to GPT-3 175B fine-tuned
+    with Adam, LoRA can reduce ...'). Falls back to the quote if it can't be placed."""
+    piece = re.split(r"\s*(?:\.\.\.|…)\s*", quote or "")[0]
+    words = re.findall(r"\S+", piece)
+    if len(words) < 3:
+        return quote
+    flat = flatten(source_text)
+    m = re.compile(r"\s+".join(map(re.escape, words)), re.I).search(flat)
+    if not m:
+        return quote
+    spans = [(a, b) for a, b in sentence_spans(flat) if b > m.start() and a < m.end()]
+    return flat[spans[0][0]:spans[-1][1]] if spans else quote
 
 
 def near_miss(claim_text: str, quote: str) -> str | None:
@@ -148,6 +194,34 @@ def build_prompt(claim: Claim, key: str, source: Source, text_kind: str, passage
             "Return JSON: {\"quote\": ..., \"reason\": ..., \"verdict\": ...}")
 
 
+PICK_SYSTEM = ("You point to evidence in a source. You get a claim, the verdict already reached, and the "
+               "source's sentences, numbered. Answer only with the number of the one sentence that best "
+               "shows the verdict, or 0 if none does.")
+PICK_SCHEMA = {"type": "object", "properties": {"sentence": {"type": "integer"}}, "required": ["sentence"]}
+MAX_PICK = 60    # sentences offered; three passages of four sentences plus extensions is ~20
+
+
+def pick_sentence(llm, claim: Claim, verdict: str, passages: list[Passage]) -> str | None:
+    """Last try at a quote, after two that weren't found verbatim: number the passages'
+    sentences and let the judge answer with a number. The sentence comes from the source
+    itself, so it can't be miscopied. None if the judge picks none (0) or an invalid one."""
+    sentences = []
+    for p in passages:
+        flat = flatten(p.text)
+        sentences += [flat[a:b].strip() for a, b in sentence_spans(flat)]
+    sentences = list(dict.fromkeys(x for x in sentences if len(x) > 20))[:MAX_PICK]
+    if not sentences:
+        return None
+    listing = "\n".join(f"{i}. {x}" for i, x in enumerate(sentences, 1))
+    user = (f"CLAIM: {claim.text}\n\nYou judged this claim {verdict}. Which ONE sentence of the source "
+            f"below best shows that? Answer with its number, or 0 if no sentence does.\n\n{listing}")
+    try:
+        n = int(llm.chat_json(PICK_SYSTEM, user, PICK_SCHEMA, name="pick_sentence", max_tokens=50).get("sentence", 0))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return sentences[n - 1] if 1 <= n <= len(sentences) else None
+
+
 def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages: list[Passage],
           source_text: str, review: int = 1) -> Judgment:
     """LLM verdict with the verbatim-quote check enforced (one retry).
@@ -192,6 +266,11 @@ def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages:
                      "Copy the quote exactly from one passage, character for character, or answer "
                      "UNSUPPORTED with an empty quote if no passage addresses the claim.")
         else:
+            picked = pick_sentence(llm, claim, verdict, passages)
+            if picked and check_quote(source_text, picked)[0]:
+                flags.append("quote not copied exactly twice: the judge picked the sentence by number")
+                data["quote"] = picked
+                break
             return Judgment(Verdict.UNVERIFIABLE,
                             f"The judge said {verdict} but could not quote the source verbatim.",
                             data.get("quote", ""), flags + [f"quote not found verbatim ({problem})"])
@@ -199,17 +278,25 @@ def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages:
     verdict = Verdict(data["verdict"])
     reason = str(data.get("reason", "")).strip()
     quote = str(data.get("quote", "")).strip() if verdict.value in NEEDS_QUOTE else ""
-    missing = figures(claim.text) - figures(quote)
+    missing = missing_figures(claim.text, quote)
     if verdict == Verdict.SUPPORTED and missing:
-        # Support must cover the claim's numbers; a quote without them can't.
+        # Support must cover the claim's numbers; a quote without them can't. In order:
+        # a different number for the same counted thing, a figure one digit off, the
+        # figure elsewhere in the quoted sentence (fine), then the looser word-overlap rule.
         shown = ", ".join(sorted(missing))
+        clash = unit_conflict(claim.text, quote, missing)
         miss = near_miss(claim.text, quote)
-        if number_conflict(claim.text, quote):
+        if clash:
             verdict = Verdict.CONTRADICTED
-            flags.append(f"SUPPORTED overruled: the quote gives a different figure than the claim's {shown}")
+            flags.append(f"SUPPORTED overruled: the quote gives a different figure for the same thing ({clash})")
         elif miss:
             verdict = Verdict.CONTRADICTED
             flags.append(f"SUPPORTED overruled: the quote gives a figure one digit away from the claim's ({miss})")
+        elif not missing_figures(claim.text, quote_sentences(source_text, quote)):
+            flags.append(f"the claim's figure {shown} is in the quoted sentence, outside the quote")
+        elif number_conflict(claim.text, quote):
+            verdict = Verdict.CONTRADICTED
+            flags.append(f"SUPPORTED overruled: the quote gives a different figure than the claim's {shown}")
         else:
             verdict = Verdict.PARTIAL
             flags.append(f"SUPPORTED downgraded: the claim's figure {shown} is not in the quoted evidence")
@@ -218,7 +305,8 @@ def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages:
         # alone, so say so. (A second LLM "confirm" call was tried and removed:
         # the 8B model's answers contradicted its own explanations.)
         flags.append("contradiction confirmed: figures differ for the same statement"
-                     if number_conflict(claim.text, quote) or near_miss(claim.text, quote) else
+                     if number_conflict(claim.text, quote) or near_miss(claim.text, quote)
+                     or unit_conflict(claim.text, quote, missing) else
                      "contradiction rests on the judge's reading alone: check by hand")
     if text_kind == "abstract_only":
         if verdict == Verdict.UNSUPPORTED:

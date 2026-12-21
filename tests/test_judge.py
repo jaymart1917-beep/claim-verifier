@@ -63,11 +63,11 @@ def test_supported_with_verbatim_quote():
 
 def test_hallucinated_quote_twice_becomes_unverifiable():
     fake = {"verdict": "SUPPORTED", "reason": "x", "quote": "The Transformer set a record of 28.4 BLEU points"}
-    llm = ScriptedLLM(fake, fake)
+    llm = ScriptedLLM(fake, fake, {"sentence": 0})      # and no sentence picked by number either
     j = run(llm)
     assert j.verdict == Verdict.UNVERIFIABLE
     assert any("quote not found verbatim" in f for f in j.flags)
-    assert len(llm.prompts) == 2 and "failed the check" in llm.prompts[1][1]
+    assert len(llm.prompts) == 3 and "failed the check" in llm.prompts[1][1] and llm.prompts[2][0] == "pick_sentence"
 
 
 def test_retry_with_good_quote_keeps_verdict():
@@ -214,3 +214,52 @@ def test_supported_with_a_near_miss_figure_becomes_contradicted():
     llm = ScriptedLLM({"verdict": "SUPPORTED", "reason": "x", "quote": ADAM})
     j = judge(llm, c, "1", SRC, "full_text", [Passage(text=ADAM, score=1.0)], ADAM)
     assert j.verdict == Verdict.CONTRADICTED and "0.99 vs 0.999" in j.flags[-1]
+
+
+# --- found by the fresh test set ------------------------------------------------------------
+from claim_verifier.judge import _rounds_to, missing_figures, quote_sentences, unit_conflict  # noqa: E402
+
+LORA = ("Compared to GPT-3 175B fine-tuned with Adam, LoRA can reduce the number of trainable parameters "
+        "by 10,000 times and the GPU memory requirement by 3 times. LoRA performs on-par or better.")
+FANELLI = ("A pooled weighted average of 1.97% (N = 7, 95%CI: 0.86–4.45) of scientists admitted to have "
+           "fabricated, falsified or modified data or results at least once.")
+
+
+def _judge_on(text, claim_text, reply_quote, *more_replies):
+    llm = ScriptedLLM({"verdict": "SUPPORTED", "reason": "x", "quote": reply_quote}, *more_replies)
+    return judge(llm, claim(claim_text), "1", SRC, "full_text", [Passage(text=text, score=1.0)], text), llm
+
+
+def test_a_rounded_figure_is_not_a_different_one():
+    assert _rounds_to("1.97", "2") and _rounds_to("2.5", "3") and not _rounds_to("2.4", "3")
+    assert missing_figures("roughly 2% of scientists", FANELLI) == set()
+    j, _ = _judge_on(FANELLI, "Across surveys, roughly 2% of scientists admitted fabricating or falsifying data at least once.", FANELLI)
+    assert j.verdict == Verdict.SUPPORTED
+
+
+def test_a_figure_in_the_quoted_sentence_but_outside_the_quote_counts():
+    quote = "LoRA can reduce the number of trainable parameters by 10,000 times and the GPU memory requirement by 3 times."
+    assert "GPT-3 175B" in quote_sentences(LORA, quote)
+    j, _ = _judge_on(LORA, "Compared with fully fine-tuning GPT-3 175B, LoRA trains 10,000 times fewer parameters.", quote)
+    assert j.verdict == Verdict.SUPPORTED and "outside the quote" in j.flags[-1]
+
+
+def test_a_different_number_for_the_same_thing_still_contradicts():
+    text = "BERTBASE contains 110M parameters and BERTLARGE contains 340M parameters."
+    assert unit_conflict("BERT-Large has about 110 million parameters.", "BERTLARGE contains 340M parameters", {"110"})
+    j, _ = _judge_on(text, "BERT-Large has about 110 million parameters.", "BERTLARGE contains 340M parameters")
+    assert j.verdict == Verdict.CONTRADICTED
+
+
+def test_after_two_miscopied_quotes_the_judge_picks_a_sentence_by_number():
+    bad = {"verdict": "SUPPORTED", "reason": "x", "quote": "LoRA cuts trainable parameters ten thousand fold."}
+    j, llm = _judge_on(LORA, "LoRA performs on par with fine-tuning.", bad["quote"], bad, {"sentence": 2})
+    assert j.verdict == Verdict.SUPPORTED and j.quote == "LoRA performs on-par or better."
+    assert [name for name, _ in llm.prompts] == ["verdict", "verdict", "pick_sentence"]
+    assert "picked the sentence by number" in " ".join(j.flags)
+
+
+def test_no_sentence_picked_still_means_unverifiable():
+    bad = {"verdict": "SUPPORTED", "reason": "x", "quote": "LoRA cuts trainable parameters ten thousand fold."}
+    j, _ = _judge_on(LORA, "LoRA performs on par with fine-tuning.", bad["quote"], bad, {"sentence": 0})
+    assert j.verdict == Verdict.UNVERIFIABLE

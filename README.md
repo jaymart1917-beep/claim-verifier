@@ -62,8 +62,8 @@ The rule throughout is to use plain code wherever it can do the job. The LLM doe
 4. **Retrieve.** Fetches open full text: arXiv PDFs, open-access PDFs from Unpaywall and OpenAlex, then landing pages. It accepts a text only if the paper's title appears in it. If there is no full text, it uses the abstract and marks the result "abstract only".
 5. **Locate evidence.** Splits the text into overlapping 4-sentence passages and ranks them with BM25. Passages that give a number for the same thing as the claim ("billion tokens", "parameters") get a boost, so a passage with a different number for that quantity still ranks high. A similar number of the same thing (within a factor of 1.5, such as "1202-layer" for "1000 layers") gets a further boost. Each passage the judge sees runs two sentences past its window, because a result often follows its setup, and a passage whose sentences are mostly shown already (a repeated abstract) is skipped.
 6. **Judge.** The LLM gets the claim, the report's sentence and the top 3 passages, and returns JSON with a quote, a reason and a verdict. Code then checks the answer:
-   - The quote must appear word for word in the source. A near copy (at least 90% similar, with the same numbers) is replaced by the real source text. Otherwise the model gets one retry, and after that the verdict becomes UNVERIFIABLE.
-   - SUPPORTED needs the claim's numbers in the quote. Without them it becomes PARTIAL, or CONTRADICTED if the quote gives a different figure for the same thing. A figure one digit away also counts as different ("0.999" for a claim of "0.99"), even when the quote names the thing differently. Roundings ("3.57" for "3.6"), years and single digits are left out.
+   - The quote must appear word for word in the source. A near copy (at least 90% similar, with the same numbers) is replaced by the real source text. Otherwise the model gets one retry. If that fails too, it is shown the passages' sentences numbered and picks one by number, which can't be miscopied. Only if it picks none does the verdict become UNVERIFIABLE.
+   - SUPPORTED needs the claim's numbers in the quote, or in the rest of the sentence the quote comes from. A more precise figure that rounds to the claim's counts ("1.97%" for "roughly 2%"). Without them the verdict becomes PARTIAL, or CONTRADICTED if the quote gives a different number for the same counted thing ("340M parameters" for "110 million parameters"). A figure one digit away also counts as different ("0.999" for "0.99"), even when the quote names the thing differently. Roundings, years and single digits are left out of that rule.
    - A CONTRADICTED verdict without a number mismatch is flagged for a manual check.
    - If only the abstract was available and it doesn't mention the claim, the verdict is UNVERIFIABLE. The full paper might still say it.
    - **Second opinion.** A PARTIAL or UNSUPPORTED verdict is judged again, independently, with the passages in reverse order. If the two disagree, a third review breaks the tie and the middle verdict wins. A CONTRADICTED vote without a differing figure counts as UNSUPPORTED. The report says which verdicts were re-judged and flags any that stayed unsettled. Turn it off with `--no-second-opinion`, the app's toggle, or `second_opinion = false` in the config.
@@ -126,6 +126,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 python tests/eval/run_eval.py --stage full
 python tests/eval/run_eval.py --stage full --cases tests/eval/heldout.jsonl
+python tests/eval/run_eval.py --stage full --cases tests/eval/fresh.jsonl
 ```
 
 The eval also has `--stage resolve` (does each source exist) and `--stage evidence` (is the right passage in the top 3).
@@ -158,7 +159,7 @@ The window uses [pywebview](https://pywebview.flowrl.com) with Windows' built-in
 
 ## Eval results
 
-There are two labelled sets. Every case has a claim, a citation, the expected verdict, and, where it applies, the source sentence that decides it, checked against the paper's text.
+There are three labelled sets. Every case has a claim, a citation, the expected verdict, and, where it applies, the source sentence that decides it, checked against the paper's text.
 
 **[cases.jsonl](tests/eval/cases.jsonl)**: 15 cases. Four are supported, three are misattributed, three have distorted numbers, three are fabricated, one is overgeneralised, and one has the wrong year.
 
@@ -185,6 +186,21 @@ The first full run scored 11/15. I fixed the judge until it reached 15/15, so th
 
 The 5/10 is the only clean held-out number. Once I changed the code based on these failures, the set became a development set. Its file header says so. The 9/10 vs 8/10 rows differ in the GPU or CPU run as well as the code. The last two fixes were tuned on this set's HN4 and HN3, so those rows are not held out either.
 
+**[fresh.jsonl](tests/eval/fresh.jsonl)**: 16 cases on seven papers the tool had never been tested on, written after all the tuning on the other two sets. Five claims are supported, three give a wrong number, one gets a ratio wrong in words ("four times as many" for "doubled"), two overstate the paper, two cite a paper for something it never says, two cite invented papers, and one has the wrong year. Every label was checked against the paper's text, and the invented titles against OpenAlex and Crossref, before the first run.
+
+| Run | Score | Existence | Right passage in the top 3 |
+|---|---|---|---|
+| First run, before any change | **9/16 (56%)** | 16/16 | 12/12 |
+| After three general fixes | 12/16 (75%) | 16/16 | 12/12 |
+
+**The 9/16 is this tool's honest accuracy on new claims.** Finding papers, catching invented ones and finding the deciding passage were perfect. Judging was the weak step: SUPPORTED 3/6, PARTIAL 1/2, UNSUPPORTED 1/2, CONTRADICTED 2/4. The first run showed three bugs, each fixed in a general way, not for one case:
+
+- **Rounding was read as a conflict.** "Roughly 2%" against the paper's "1.97%" became CONTRADICTED.
+- **A number outside the quote counted as missing.** The judge quoted the second half of "Compared to GPT-3 175B fine-tuned with Adam, LoRA can reduce…", so the claim's "175B" looked absent and the quote's "3 times" was taken as a different figure.
+- **Twice the judge couldn't copy a sentence exactly,** even on its retry, so two verdicts became UNVERIFIABLE. It now picks the sentence by number as a last step.
+
+The four misses left are the 8B model's own reading, which no rule here fixes. It called the 14%-about-colleagues claim PARTIAL instead of CONTRADICTED, accepted "four times as many tokens" for "doubled" as PARTIAL, called a claim about image diffusion models PARTIAL when the paper never mentions them, and missed that one claim added "and GRUs too". Like the other two sets, this one is now a development set; its file header says so.
+
 **[sample_report.md](examples/sample_report.md)**: 19 claims with 8 citations, including one invented paper and one wrong year. The result is 17 SUPPORTED, 1 PARTIAL and 1 FABRICATED (89.5%). The invented paper is caught and the wrong year is flagged. Claim 16 is false, but it gets PARTIAL instead of CONTRADICTED (see known limits). Before the CIFAR ranking fix it was 14 SUPPORTED, 4 PARTIAL (73.7%). Of the three claims that changed, two are summary claims the quotes do back, and the third is "Only 36% of replications...", which the source states exactly. With second opinions on, the run took 8.8 minutes on the CPU.
 
 **Speed.** On the machine I built this on, the sample report takes a few minutes on a cold cache with qwen3-8b, and about 3 seconds cached.
@@ -208,7 +224,7 @@ The 5/10 is the only clean held-out number. Once I changed the code based on the
 ## Known limits
 
 - **BM25 only matches words.** If the deciding sentence is phrased differently from the claim, it may not reach the top 3. The CIFAR-10 claim in the sample report still fails this way. It says "outperform shallower networks", the paper says "worse than our 110-layer network", and that passage ranks 8th (38th before the ranking fix). A shared token for comparison words ("outperform", "worse", "better than") didn't move it, and neither did an embedding rerank (see [What didn't work](#what-didnt-work)).
-- **The eval is small.** It has 25 cases and one 8B model, and part of it was used for tuning. Treat the numbers as a sanity check.
+- **The eval is small.** It has 41 cases and one 8B model, and all three sets have now been used for fixes. The only clean measures of accuracy on new claims are each set's first run: 5/10 on the second set and 9/16 on the third. Treat the numbers as a sanity check.
 - **PARTIAL vs SUPPORTED is a judgment call.** Loosely worded summary claims sometimes get PARTIAL where a person would say SUPPORTED.
 - **Open access only.** Paywalled papers are checked against their abstract, which often gives UNVERIFIABLE.
 - **PDF text is imperfect.** Some hyphenation survives ("Im-ageNet") and symbols without Unicode equivalents are dropped. The quote check normalises text, so this doesn't cause false rejections.
