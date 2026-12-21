@@ -182,3 +182,35 @@ def test_claim_verdict_takes_best_source_and_score_counts_claims():
     assert res.claim_verdict(c1) == Verdict.SUPPORTED
     assert res.claim_verdict(c2) == Verdict.FABRICATED
     assert res.score == 50.0
+
+
+# --- a figure one digit away -------------------------------------------------------------
+from claim_verifier.judge import near_miss  # noqa: E402
+
+ADAM = "Good default settings for the tested machine learning problems are α = 0.001, β1 = 0.9, β2 = 0.999 and ϵ = 10−8."
+
+
+def test_a_figure_one_digit_away_is_a_near_miss_even_when_the_words_differ():
+    """HN3: the paper names the decay rate 'beta2', so the quote shares too few words for number_conflict()."""
+    claim = "The Adam paper recommends 0.99 as the default decay rate for the second-moment estimate."
+    assert not number_conflict(claim, ADAM)
+    assert near_miss(claim, ADAM) == "0.99 vs 0.999"       # the closest value, not beta1's 0.9
+
+
+@pytest.mark.parametrize("claim, quote", [
+    ("error fell to 3.6%", "reached 3.57% error"),          # a rounding, not a different figure
+    ("scored 28.4 BLEU", "achieves 28.41 BLEU"),
+    ("in 2015 it won", "the 2016 results"),                 # years: a nearby one is another event
+    ("trained on 8 GPUs", "beta2 = 0.999"),                 # single digits are all one edit apart
+    ("340M parameters", "it has 340M parameters"),          # the claim's figure is there
+    ("36% of runs", "47% of runs"),                         # more than one digit away
+])
+def test_no_near_miss(claim, quote):
+    assert near_miss(claim, quote) is None
+
+
+def test_supported_with_a_near_miss_figure_becomes_contradicted():
+    c = claim("The Adam paper recommends 0.99 as the default decay rate for the second-moment estimate.")
+    llm = ScriptedLLM({"verdict": "SUPPORTED", "reason": "x", "quote": ADAM})
+    j = judge(llm, c, "1", SRC, "full_text", [Passage(text=ADAM, score=1.0)], ADAM)
+    assert j.verdict == Verdict.CONTRADICTED and "0.99 vs 0.999" in j.flags[-1]

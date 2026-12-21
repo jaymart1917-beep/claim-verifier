@@ -67,6 +67,48 @@ def number_conflict(claim_text: str, quote: str, min_overlap: float = 0.5) -> bo
     return len(words & quote_words) / len(words) >= min_overlap
 
 
+def _one_edit(a: str, b: str) -> bool:
+    """True when b is a with one character inserted, deleted or changed."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    short, long_ = sorted((a, b), key=len)
+    return any(long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
+
+
+def _rounds_to(precise: str, rounded: str) -> bool:
+    """'3.57' rounds to '3.6', '28.41' to '28.4': a less precise figure, not a different one."""
+    try:
+        places = len(rounded.split(".")[1]) if "." in rounded else 0
+        return len(precise) > len(rounded) and round(float(precise), places) == float(rounded)
+    except ValueError:
+        return False
+
+
+def near_miss(claim_text: str, quote: str) -> str | None:
+    """A claim figure missing from the quote while the quote has one a single digit away
+    ('0.99' vs '0.999'). That is the same figure misstated, even when the quote names the
+    thing differently ('beta2' for 'decay rate of the second-moment estimate') and shares
+    too few words for number_conflict(). Returns 'claim vs quote', or None.
+
+    Skipped: figures with fewer than two digits (any two single digits are one edit
+    apart), years (a nearby year is usually another event), and roundings ('3.57' -> '3.6')."""
+    claim_figs, quote_figs = figures(claim_text), figures(quote)
+    def eligible(f: str) -> bool:
+        digits = f.replace(".", "")
+        is_year = f.isdigit() and len(f) == 4 and 1900 <= int(f) <= 2099
+        return len(digits) >= 2 and not is_year
+    pairs = [(c, q) for c in sorted(claim_figs - quote_figs) if eligible(c)
+             for q in sorted(quote_figs - claim_figs)
+             if eligible(q) and _one_edit(c, q) and not _rounds_to(q, c) and not _rounds_to(c, q)]
+    if not pairs:
+        return None
+    # The closest value: for '0.99' that is beta2's '0.999', not beta1's '0.9'.
+    c, q = min(pairs, key=lambda cq: abs(float(cq[0]) - float(cq[1])) / max(float(cq[0]), 1e-9))
+    return f"{c} vs {q}"
+
+
 @dataclass
 class Judgment:
     verdict: Verdict
@@ -161,9 +203,13 @@ def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages:
     if verdict == Verdict.SUPPORTED and missing:
         # Support must cover the claim's numbers; a quote without them can't.
         shown = ", ".join(sorted(missing))
+        miss = near_miss(claim.text, quote)
         if number_conflict(claim.text, quote):
             verdict = Verdict.CONTRADICTED
             flags.append(f"SUPPORTED overruled: the quote gives a different figure than the claim's {shown}")
+        elif miss:
+            verdict = Verdict.CONTRADICTED
+            flags.append(f"SUPPORTED overruled: the quote gives a figure one digit away from the claim's ({miss})")
         else:
             verdict = Verdict.PARTIAL
             flags.append(f"SUPPORTED downgraded: the claim's figure {shown} is not in the quoted evidence")
@@ -172,7 +218,7 @@ def judge(llm, claim: Claim, key: str, source: Source, text_kind: str, passages:
         # alone, so say so. (A second LLM "confirm" call was tried and removed:
         # the 8B model's answers contradicted its own explanations.)
         flags.append("contradiction confirmed: figures differ for the same statement"
-                     if number_conflict(claim.text, quote) else
+                     if number_conflict(claim.text, quote) or near_miss(claim.text, quote) else
                      "contradiction rests on the judge's reading alone: check by hand")
     if text_kind == "abstract_only":
         if verdict == Verdict.UNSUPPORTED:

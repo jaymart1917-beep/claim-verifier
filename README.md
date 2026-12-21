@@ -63,7 +63,7 @@ The rule throughout is to use plain code wherever it can do the job. The LLM doe
 5. **Locate evidence.** Splits the text into overlapping 4-sentence passages and ranks them with BM25. Passages that give a number for the same thing as the claim ("billion tokens", "parameters") get a boost, so a passage with a different number for that quantity still ranks high. A similar number of the same thing (within a factor of 1.5, such as "1202-layer" for "1000 layers") gets a further boost. Each passage the judge sees runs two sentences past its window, because a result often follows its setup, and a passage whose sentences are mostly shown already (a repeated abstract) is skipped.
 6. **Judge.** The LLM gets the claim, the report's sentence and the top 3 passages, and returns JSON with a quote, a reason and a verdict. Code then checks the answer:
    - The quote must appear word for word in the source. A near copy (at least 90% similar, with the same numbers) is replaced by the real source text. Otherwise the model gets one retry, and after that the verdict becomes UNVERIFIABLE.
-   - SUPPORTED needs the claim's numbers in the quote. Without them it becomes PARTIAL, or CONTRADICTED if the quote gives a different figure for the same thing.
+   - SUPPORTED needs the claim's numbers in the quote. Without them it becomes PARTIAL, or CONTRADICTED if the quote gives a different figure for the same thing. A figure one digit away also counts as different ("0.999" for a claim of "0.99"), even when the quote names the thing differently. Roundings ("3.57" for "3.6"), years and single digits are left out.
    - A CONTRADICTED verdict without a number mismatch is flagged for a manual check.
    - If only the abstract was available and it doesn't mention the claim, the verdict is UNVERIFIABLE. The full paper might still say it.
    - **Second opinion.** A PARTIAL or UNSUPPORTED verdict is judged again, independently, with the passages in reverse order. If the two disagree, a third review breaks the tie and the middle verdict wins. A CONTRADICTED vote without a differing figure counts as UNSUPPORTED. The report says which verdicts were re-judged and flags any that stayed unsettled. Turn it off with `--no-second-opinion`, the app's toggle, or `second_opinion = false` in the config.
@@ -181,8 +181,9 @@ The first full run scored 11/15. I fixed the judge until it reached 15/15, so th
 | After fixes based on that run | 9/10 | 3/4 |
 | CPU run with second opinions | 8/10 | 2/4 |
 | After the CIFAR ranking fix | 9/10 | 3/4 |
+| After the one-digit figure rule | 10/10 | 4/4 |
 
-The 5/10 is the only clean held-out number. Once I changed the code based on these failures, the set became a development set. Its file header says so. The 9/10 vs 8/10 rows differ in the GPU or CPU run as well as the code. The CIFAR fix was tuned on this set's CIFAR case, HN4, so that row is not held out either.
+The 5/10 is the only clean held-out number. Once I changed the code based on these failures, the set became a development set. Its file header says so. The 9/10 vs 8/10 rows differ in the GPU or CPU run as well as the code. The last two fixes were tuned on this set's HN4 and HN3, so those rows are not held out either.
 
 **[sample_report.md](examples/sample_report.md)**: 19 claims with 8 citations, including one invented paper and one wrong year. The result is 17 SUPPORTED, 1 PARTIAL and 1 FABRICATED (89.5%). The invented paper is caught and the wrong year is flagged. Claim 16 is false, but it gets PARTIAL instead of CONTRADICTED (see known limits). Before the CIFAR ranking fix it was 14 SUPPORTED, 4 PARTIAL (73.7%). Of the three claims that changed, two are summary claims the quotes do back, and the third is "Only 36% of replications...", which the source states exactly. With second opinions on, the run took 8.8 minutes on the CPU.
 
@@ -195,6 +196,7 @@ The 5/10 is the only clean held-out number. Once I changed the code based on the
 - **The verdict comes last.** The JSON schema now asks for the quote and the reason before the verdict. With the verdict first, the model picked an answer and then justified it.
 - **A second LLM check was removed.** I added a narrow follow-up question to confirm each CONTRADICTED verdict. On the eval its answers often disagreed with its own explanation, and it did worse than no check at all.
 - **The deciding sentence came after the matching ones.** In the ResNet paper, "We explore an aggressively deep model of over 1000 layers" matches a 1000-layer claim, and the result, "The testing result of this 1202-layer network is worse than that of our 110-layer network", comes four sentences later. Showing two more sentences after each passage and boosting similar numbers took that sentence from 23rd to 3rd for HN4, and HN4 went from UNSUPPORTED to CONTRADICTED. The first-place hits stayed at 13 of 17 labelled cases.
+- **A misstated figure hid behind a different name.** For HN3 the judge quoted the right sentence ("β1 = 0.9, β2 = 0.999") but the number check called it PARTIAL: the paper says "β2" where the claim says "decay rate for the second-moment estimate", so the two share only one of the claim's words. A figure one digit away from the claim's now counts as a conflict on its own.
 - **The judge quoted the report.** Once it saw the report's sentence, it sometimes quoted that sentence instead of the source. The prompt now keeps "what the report says" and "what the source says" in separate sections.
 
 ## What didn't work
