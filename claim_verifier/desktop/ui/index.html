@@ -28,7 +28,7 @@
   <section id="screen-check">
    <div id="check-form">
     <h2>Check a report</h2>
-    <p class="muted">Each claim is checked against the source it cites. The report text stays on this computer.</p>
+    <p class="muted">Give it a report. It checks every fact against the paper the report says it came from.</p>
 
     <div class="tabs" role="tablist">
       <button type="button" role="tab" aria-selected="true" data-tab="file">File</button>
@@ -51,29 +51,51 @@
       <textarea id="paste" placeholder="Paste the report here, including its reference list."></textarea>
     </div>
 
-    <div class="options">
-      <label class="toggle" title="Off: fetch every source again (--refresh)">
-        <input type="checkbox" id="use-cache" checked> Use cache
-      </label>
-      <label class="toggle" id="use-llm-label" title="Off: no LLM; only missing sources and missing text are judged (--no-llm)">
-        <input type="checkbox" id="use-llm" checked> Judge with the LLM
-      </label>
-      <label class="toggle" title="Re-judge PARTIAL and UNSUPPORTED verdicts independently; a disagreement gets a third look. Adds 1-2 LLM calls for those claims.">
-        <input type="checkbox" id="second-opinion" checked> Second opinion on borderline verdicts
-      </label>
-    </div>
-
-    <div class="row">
-      <button class="btn primary" id="check" type="button" disabled>Check</button>
+    <div class="row" style="margin-top:18px">
+      <button class="btn primary big" id="check" type="button" disabled>Check this report</button>
       <span class="muted small" id="check-hint">Choose a file or paste a report.</span>
     </div>
     <div class="error" id="check-error" hidden></div>
     <div class="note muted small" id="check-note" hidden></div>
+
+    <details class="opts" id="opts">
+      <summary>Options <span class="muted small" id="opts-summary"></span></summary>
+      <label class="toggle opt" title="Off: fetch every source again (--refresh)">
+        <input type="checkbox" id="use-cache" checked>
+        <span><b>Remember sources from earlier checks</b><br><span class="muted small">Faster. Turn off to download every paper again.</span></span>
+      </label>
+      <label class="toggle opt" id="use-llm-label" title="Off: no LLM; only missing sources and missing text are judged (--no-llm)">
+        <input type="checkbox" id="use-llm" checked>
+        <span><b>Use the AI to judge each fact</b><br><span class="muted small">Off: it only checks that each paper exists.</span></span>
+      </label>
+      <label class="toggle opt" title="Re-judge PARTIAL and UNSUPPORTED verdicts independently; a disagreement gets a third look. Adds 1-2 LLM calls for those claims.">
+        <input type="checkbox" id="second-opinion" checked>
+        <span><b>Double-check unsure answers</b><br><span class="muted small">Slower, but more careful.</span></span>
+      </label>
+    </details>
    </div>
 
    <div id="run" hidden>
     <h2 id="run-title">Checking…</h2>
-    <p class="muted" id="run-sub"></p>
+    <ol class="steps" id="steps">
+      <li data-step="read"><span class="si" aria-hidden="true">📖</span><span>Reading the report</span></li>
+      <li data-step="find"><span class="si" aria-hidden="true">🔎</span><span>Finding the papers</span></li>
+      <li data-step="check"><span class="si" aria-hidden="true">🧠</span><span>Checking each fact</span></li>
+      <li data-step="write"><span class="si" aria-hidden="true">📝</span><span>Writing the results</span></li>
+    </ol>
+    <div class="big-count" id="run-big">Getting started…</div>
+    <div class="progress"><div class="bar" id="run-bar"></div></div>
+    <div class="row" style="justify-content:space-between;margin-top:8px;max-width:640px">
+      <span class="muted" id="run-left"></span>
+      <span class="muted small" id="run-time" title="Time so far">0:00</span>
+    </div>
+    <div class="row" style="margin-top:18px">
+      <button class="btn danger" id="cancel" type="button">Stop</button>
+    </div>
+    <div id="run-result" hidden></div>
+    <details class="tech" id="run-tech">
+    <summary>Show details</summary>
+    <p class="muted small" id="run-sub"></p>
     <ol class="stages" id="stages">
       <li data-stage="extract"><span class="mark"></span><span class="label">Extract claims</span><span class="detail"></span></li>
       <li data-stage="resolve"><span class="mark"></span><span class="label">Resolve sources</span><span class="detail"></span></li>
@@ -82,15 +104,8 @@
       <li data-stage="judge"><span class="mark"></span><span class="label">Judge</span><span class="detail"></span></li>
       <li data-stage="report"><span class="mark"></span><span class="label">Write report</span><span class="detail"></span></li>
     </ol>
-    <div class="progress"><div class="bar" id="run-bar"></div></div>
-    <div class="row" style="justify-content:space-between;margin-top:8px">
-      <span class="muted small" id="run-count">Waiting for the worker…</span>
-      <span class="muted small" id="run-time">0s</span>
-    </div>
-    <div class="row" style="margin-top:18px">
-      <button class="btn danger" id="cancel" type="button">Cancel</button>
-    </div>
-    <div id="run-result" hidden></div>
+    <p class="muted small" id="run-count">Waiting for the worker…</p>
+    </details>
    </div>
   </section>
 
@@ -109,8 +124,8 @@
       <button class="btn" id="report-back" type="button">&larr; Back</button>
       <div class="report-title"><b id="report-name"></b> <span class="muted small" id="report-meta"></span></div>
       <button class="btn" id="report-folder" type="button">Open folder</button>
-      <button class="btn" id="report-md" type="button">Export .md</button>
-      <button class="btn" id="report-html" type="button">Export .html</button>
+      <button class="btn" id="report-html" type="button" title="A copy that opens in any web browser (.html)">Save as web page</button>
+      <button class="btn" id="report-md" type="button" title="A plain-text copy with every detail (.md)">Save as text</button>
     </div>
     <iframe id="report-frame" title="Verification report"></iframe>
   </section>

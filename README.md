@@ -4,9 +4,9 @@ Checks whether the claims in an AI-written research report are supported by the 
 
 It runs locally and costs nothing. The LLM runs in LM Studio on your own machine, and every source lookup uses a free scholarly API.
 
-![The HTML report for the sample report, filtered to the five claims that need a look](docs/report-screenshot.jpg)
+![The HTML report for the sample report: a one-line answer, then the facts grouped as wrong, look closer and matches](docs/report-screenshot.jpg)
 
-*The HTML report for [examples/sample_report.md](examples/sample_report.md), filtered to the claims that need a look.*
+*The HTML report for [examples/sample_report.md](examples/sample_report.md). It leads with a plain answer and groups the facts; **Why?** on each one opens the reasoning, the verified quote and the passages the judge read.*
 
 ## The problem
 
@@ -145,11 +145,11 @@ powershell -ExecutionPolicy Bypass -File scripts\install_shortcuts.ps1
 
 That adds a **Claim Verifier** shortcut to the Desktop and the Start menu. Run the script with `-Remove` to take them away. You can also start the app with `.venv\Scripts\pythonw.exe app_gui.py`.
 
-- **Check a report.** Drop a .md, .txt or .pdf file on the window, browse for one, or paste the text. Turning off **Use cache** is the same as `--refresh`, and turning off **Judge with the LLM** is the same as `--no-llm`.
-- **Progress.** Each stage and claim shows as it runs. **Cancel** stops the check at once.
-- **Results.** The HTML report opens inside the app, with buttons to open its folder and export the .md or .html.
+- **Check a report.** Drop a .md, .txt or .pdf file on the window, browse for one, or paste the text, then click **Check this report**. The defaults suit most checks, so the switches sit under **Options**: turning off **Remember sources from earlier checks** is the same as `--refresh`, **Use the AI to judge each fact** is `--no-llm`, and **Double-check unsure answers** is `--no-second-opinion`.
+- **Progress.** Four plain steps (reading the report, finding the papers, checking each fact, writing the results), the fact it's on and an estimate of the time left. **Show details** has the pipeline's own stages. **Stop** ends the check at once.
+- **Results.** The report opens inside the app. It starts with a one-line answer ("Most facts check out: 17 of 19 match their sources") and groups the facts into 🚩 Wrong, 👀 Look closer and ✅ Matches, each with a plain sentence. **Why?** opens the reasoning, the verified quote, the passages and the checker's notes. The score, the full claims table, the sources and the verdict legend are under **More details**. Buttons save a copy as a web page (.html) or as text (.md), or open the report's folder.
 - **History.** Past checks are listed with the date and score. Click one to reopen its report.
-- **LM Studio status.** The light in the corner is green when the model is loaded, amber when no model or a different one is loaded, and red when LM Studio isn't running. When it's down, the app shows how to start it and offers a **Start server** button if the `lms` command is installed. You can still check reports without the LLM.
+- **LM Studio status.** When the app opens it starts LM Studio's server and loads the model by itself, with the same `load_args` as the command line, if the `lms` command is installed. It only loads the model when no other model is loaded, since two may not fit in memory. The light in the corner is green when the model is loaded, amber when no model or a different one is loaded, and red when LM Studio isn't running. If it can't start LM Studio, the app shows how to, with a **Start server** button. You can still check reports without the LLM.
 - **Settings.** Model, contact email and cache location, saved to `config.local.toml`.
 
 Everything the app saves goes in `app-data/`, which is gitignored: pasted text, copies of the files you check, the reports, the history and an error log.

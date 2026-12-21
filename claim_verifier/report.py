@@ -33,6 +33,44 @@ ICON = {"SUPPORTED": "✓", "PARTIAL": "◐", "UNSUPPORTED": "○", "CONTRADICTE
         "UNVERIFIABLE": "?", "FABRICATED": "!", NOT_JUDGED: "–"}
 
 
+# The plain-language layer the HTML report leads with. The technical verdicts stay in
+# "Why?" and "More details": nothing is dropped, it's just not the first thing you read.
+FRIENDLY = {   # icon, short label, one sentence a child could follow
+    "SUPPORTED": ("✅", "Matches", "The source says this."),
+    "PARTIAL": ("🟡", "Only partly", "The source says some of this, but not all of it."),
+    "UNSUPPORTED": ("❓", "Not in the source", "The source doesn't say this."),
+    "CONTRADICTED": ("❌", "Source disagrees", "The source says something different."),
+    "UNVERIFIABLE": ("🔒", "Couldn't check", "The source exists, but it couldn't be read well enough to tell."),
+    "FABRICATED": ("🚩", "Made-up source", "This source doesn't seem to exist."),
+    NOT_JUDGED: ("⏸️", "Not checked", "This fact wasn't checked, because the AI wasn't used."),
+}
+GROUPS = [   # id, icon, title, what it means, verdicts in it
+    ("wrong", "🚩", "Wrong", "The source disagrees, or doesn't exist.", {"CONTRADICTED", "FABRICATED"}),
+    ("look", "👀", "Look closer", "The source only partly backs these up, doesn't mention them, or couldn't be read.",
+     {"PARTIAL", "UNSUPPORTED", "UNVERIFIABLE", NOT_JUDGED}),
+    ("good", "✅", "Matches", "The source says these. Nothing to do here.", {"SUPPORTED"}),
+]
+_MISMATCH = re.compile(r"^\w+ (\w+) mismatch: cited (.*), found (.*)$")
+
+
+def heads_up(flags: list[str]) -> list[str]:
+    """The flags a reader should see without opening anything, in plain words."""
+    out = []
+    for f in flags:
+        m = _MISMATCH.match(f)
+        if m:
+            out.append(f"The report got this source's {m[1]} wrong: it says {m[2]}, the source says {m[3]}.")
+        elif "check by hand" in f:
+            out.append("The checker wasn't sure about this one. Have a look yourself.")
+        elif f == "abstract only":
+            out.append("Only the paper's summary could be read, not the whole paper.")
+    return list(dict.fromkeys(out))
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
 def _v(verdict: Verdict | None) -> str:
     return verdict.value if verdict else NOT_JUDGED
 
@@ -238,19 +276,116 @@ ul.flags{margin:6px 0;padding-left:18px;font-size:13px;color:var(--muted)}detail
 ol.passages{font-size:13px;padding-left:22px}ol.passages li{margin:6px 0}mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:2px}
 .warn{border:1px solid var(--par);background:var(--par-bg);color:var(--fg);padding:8px 12px;border-radius:6px;font-size:14px}
 dl.how{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;font-size:14px}dl.how dd{margin:0}
+.hero{display:flex;gap:16px;align-items:center;margin:18px 0 14px;padding:18px 20px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
+.hero .big-icon{font-size:44px;line-height:1}.hero h2{border:0;margin:0;padding:0;font-size:24px}.hero p{margin:4px 0 0;font-size:16px}
+.hero.wrong{border-color:var(--con)}.hero.look{border-color:var(--par)}.hero.good{border-color:var(--sup)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 8px}
+.tile{display:flex;gap:10px;align-items:center;padding:12px 16px;border-radius:12px;border:1px solid var(--line);text-decoration:none;background:var(--bg)}
+.tile:hover{background:var(--card)}.tile .ti{font-size:26px}.tile b{font-size:26px;line-height:1}.tile span.l{font-size:15px;font-weight:600}
+.tile.t-wrong{border-color:var(--con)}.tile.t-look{border-color:var(--par)}.tile.t-good{border-color:var(--sup)}.tile.empty{opacity:.45}
+.group h2{display:flex;gap:10px;align-items:center}.group>p.muted{margin-top:-6px}
+details.group>summary{list-style:none;cursor:pointer;font-size:inherit;color:inherit}details.group>summary::-webkit-details-marker{display:none}
+details.group>summary h2 .open-hint{font-size:13px;font-weight:500;color:var(--muted)}details.group[open]>summary .open-hint{display:none}
+.claim .friendly{font-size:14px;font-weight:700;padding:3px 10px;border-radius:999px;white-space:nowrap}
+.claim .top{display:flex;gap:10px;align-items:center;justify-content:space-between}.claim .top .n{color:var(--muted);font-size:13px}
+.claim .text{font-size:17px;font-weight:600;margin:10px 0 4px}.claim .plain{margin:0;color:var(--fg)}
+.claim .note{margin:8px 0 0;padding:6px 10px;border-radius:6px;background:var(--par-bg);font-size:14px}
+details.why{margin-top:10px}details.why>summary{display:inline-block;font-size:14px;font-weight:600;color:var(--fg);padding:4px 12px;border:1px solid var(--line);border-radius:999px}
+details.why[open]>summary{margin-bottom:6px}
+details.more{margin-top:44px;border-top:1px solid var(--line);padding-top:8px}details.more>summary{font-size:15px;font-weight:600;color:var(--fg);padding:8px 0}
+@media (max-width:640px){.tiles{grid-template-columns:1fr}}
 @media print{button.chip{display:none}details{display:block}details>*{display:block}}
 """
 
 JS = """
+// The verdict chips in "More details" hide or show rows of the claims table.
 document.querySelectorAll('button[data-v]').forEach(b=>b.addEventListener('click',()=>{
   b.setAttribute('aria-pressed', b.getAttribute('aria-pressed')==='true'?'false':'true');
   const on=new Set([...document.querySelectorAll('button[data-v][aria-pressed=true]')].map(x=>x.dataset.v));
-  document.querySelectorAll('[data-verdict]').forEach(el=>{el.hidden=!on.has(el.dataset.verdict)});
+  document.querySelectorAll('tr[data-verdict]').forEach(el=>{el.hidden=!on.has(el.dataset.verdict)});
 }));
+// A link to something inside a closed section opens the section first.
+function reveal(id){const el=document.getElementById(id);if(!el)return;
+  for(let d=el;d;d=d.parentElement){if(d.tagName==='DETAILS')d.open=true;}
+  el.scrollIntoView({block:'start'});}
+document.addEventListener('click',e=>{const a=e.target.closest('a[href^="#"]');
+  if(a&&a.getAttribute('href').length>1){e.preventDefault();reveal(a.getAttribute('href').slice(1));}});
 """
 
 
+def _friendly(v: str, small: bool = False) -> str:
+    icon, label, _ = FRIENDLY[v]
+    cls = v.lower().replace(" ", "-")
+    return f'<span class="friendly {cls}" title="{_e(v)}: {_e(MEANING[v])}"><span aria-hidden="true">{icon}</span> {_e(label)}</span>'
+
+
+def _why(result, r) -> str:
+    """Everything the checker had for one claim-source pair, behind 'Why?'."""
+    src, url = r.source, _safe_url(source_url(r.source))
+    title = _e(src.title) if src and src.title else "(source not found)"
+    title = f'<a href="{_e(url)}" target="_blank" rel="noopener noreferrer">{title}</a>' if url else title
+    year = f" ({src.year})" if src and src.year else ""
+    kind = {"full_text": "the whole paper", "abstract_only": "the summary only"}.get(r.text_kind, "no text")
+    parts = [f'<div class="head"><b>[{_e(r.citation_key)}]</b> {_chip(_v(r.verdict), True)} '
+             f'<span>{title}{year}</span> <span class="muted">· read: {kind}</span></div>']
+    if r.reason:
+        parts.append(f"<p><b>What the checker thinks:</b> {_e(r.reason)}</p>")
+    if r.quote:
+        parts.append(f'<blockquote><span class="muted">What the paper says (copied word for word):</span><br>'
+                     f"“{_e(r.quote)}”</blockquote>")
+    if r.passages:
+        items = "".join(f"<li>{_highlight(p.text, r.quote)}</li>" for p in r.passages)
+        parts.append(f"<details><summary>The parts of the paper it read ({len(r.passages)})</summary>"
+                     f'<ol class="passages">{items}</ol></details>')
+    if r.flags:
+        parts.append(f"<details><summary>Notes from the checker ({len(r.flags)})</summary>"
+                     '<ul class="flags">' + "".join(f"<li>{_e(f)}</li>" for f in r.flags) + "</ul></details>")
+    return f'<div class="pair">{"".join(parts)}</div>'
+
+
+def _card(result, c) -> str:
+    v = _v(result.claim_verdict(c))
+    pairs = _results_for(result, c)
+    notes = heads_up([f for r in pairs for f in r.flags])
+    plain = FRIENDLY[v][2] + (f" It cites {len(pairs)} sources; the best match is shown." if len(pairs) > 1 else "")
+    return (f'<section class="claim v-{v.lower().replace(" ", "-")}" id="claim-{c.id}" data-verdict="{_e(v)}">'
+            f'<div class="top">{_friendly(v)}<span class="n">#{c.id}</span></div>'
+            f'<p class="text">{_e(c.text)}</p><p class="plain">{_e(plain)}</p>'
+            + "".join(f'<p class="note">📝 {_e(n)}</p>' for n in notes)
+            + f'<details class="why"><summary>Why?</summary><p class="sentence">The report says: “{_e(c.sentence)}”</p>'
+            f'{"".join(_why(result, r) for r in pairs)}</details></section>')
+
+
+def _hero(counts, judged: int, total: int) -> str:
+    by = {g[0]: sum(counts.get(v, 0) for v in g[4]) for g in GROUPS}
+    if total and not judged:
+        cls, icon, title = "look", "⏸️", "Nothing was checked yet"
+        sub = "The AI wasn't used, so only the sources were looked up."
+    else:
+        if by["wrong"]:
+            cls, icon, title = "wrong", "🚩", "Some facts are wrong"
+        elif by["look"]:
+            cls, icon = "look", "👀"
+            title = "Most facts check out" if by["good"] >= 0.75 * total else "Many facts need a look"
+        else:
+            cls, icon, title = "good", "✅", "Every fact checks out" if total else "No facts found"
+        sub = f"{by['good']} of {_plural(total, 'fact matches its source', 'facts match their sources')}."
+        if total == 1 and by["good"] == 1:
+            sub = "The fact matches its source."
+        if by["look"]:
+            sub += f" {_plural(by['look'], 'needs', 'need')} a look."
+        if by["wrong"]:
+            sub += f" {_plural(by['wrong'], 'is', 'are')} wrong."
+    tiles = "".join(f'<a class="tile t-{g[0]}{" empty" if not by[g[0]] else ""}" href="#{g[0]}">'
+                    f'<span class="ti" aria-hidden="true">{g[1]}</span><b>{by[g[0]]}</b><span class="l">{g[2]}</span></a>'
+                    for g in GROUPS)
+    return (f'<div class="hero {cls}"><div class="big-icon" aria-hidden="true">{icon}</div>'
+            f'<div><h2>{_e(title)}</h2><p>{_e(sub)}</p></div></div><nav class="tiles">{tiles}</nav>')
+
+
 def render_html(result) -> str:
+    """Plain answer first (headline, three groups of fact cards, 'Why?' on each), then the
+    full technical view under 'More details': score, filterable table, sources, legend."""
     counts, judged, total = _summary(result)
     present = [v for v in [o.value for o in ORDER] + [NOT_JUDGED] if counts.get(v)]
     score = f"{result.score}%" if result.score is not None else "–"
@@ -268,33 +403,17 @@ def render_html(result) -> str:
         rows.append(f'<tr class="row" data-verdict="{_e(v)}"><td class="num"><a href="#claim-{c.id}">{c.id}</a></td>'
                     f"<td>{_chip(v)}</td><td>{_e(c.text)}</td><td>{chips}</td></tr>")
 
-    details = []
-    for c in result.claims:
-        v = _v(result.claim_verdict(c))
-        pairs = []
-        for r in _results_for(result, c):
-            src, url = r.source, _safe_url(source_url(r.source))
-            title = _e(src.title) if src and src.title else "(source not found)"
-            title = f'<a href="{_e(url)}" target="_blank" rel="noopener noreferrer">{title}</a>' if url else title
-            year = f" ({src.year})" if src and src.year else ""
-            kind = {"full_text": "full text", "abstract_only": "abstract only"}.get(r.text_kind, "no text")
-            parts = [f'<div class="head"><b>[{_e(r.citation_key)}]</b> {_chip(_v(r.verdict), True)} '
-                     f'<span>{title}{year}</span> <span class="muted">· checked against {kind}</span></div>']
-            if r.reason:
-                parts.append(f"<p>{_e(r.reason)}</p>")
-            if r.quote:
-                parts.append(f'<blockquote><span class="muted">Quote from the source (verified verbatim):</span><br>'
-                             f"“{_e(r.quote)}”</blockquote>")
-            if r.flags:
-                parts.append('<ul class="flags">' + "".join(f"<li>{_e(f)}</li>" for f in r.flags) + "</ul>")
-            if r.passages:
-                items = "".join(f"<li>{_highlight(p.text, r.quote)}</li>" for p in r.passages)
-                parts.append(f"<details><summary>Evidence passages the judge saw ({len(r.passages)}, ranked)</summary>"
-                             f'<ol class="passages">{items}</ol></details>')
-            pairs.append(f'<div class="pair">{"".join(parts)}</div>')
-        details.append(f'<section class="claim v-{v.lower().replace(" ", "-")}" id="claim-{c.id}" data-verdict="{_e(v)}">'
-                       f'<h3><span class="n">{c.id}.</span> {_chip(v)} <span>{_e(c.text)}</span></h3>'
-                       f'<p class="sentence">Report: “{_e(c.sentence)}”</p>{"".join(pairs)}</section>')
+    groups = []
+    for gid, icon, title, meaning, verdicts in GROUPS:
+        cards = [_card(result, c) for c in result.claims if _v(result.claim_verdict(c)) in verdicts]
+        if not cards:
+            continue
+        head = f'<h2><span aria-hidden="true">{icon}</span> {title} ({len(cards)})'
+        if gid == "good":   # nothing to do here: folded away, one click to open
+            groups.append(f'<details class="group" id="{gid}"><summary>{head} <span class="open-hint">· click to show</span></h2>'
+                          f'</summary><p class="muted">{_e(meaning)}</p>{"".join(cards)}</details>')
+        else:
+            groups.append(f'<section class="group" id="{gid}">{head}</h2><p class="muted">{_e(meaning)}</p>{"".join(cards)}</section>')
 
     src_rows = []
     for key in _cited_keys(result):
@@ -318,29 +437,33 @@ def render_html(result) -> str:
                         f'<td><span class="chip sm {status_cls}">{_e(status)}</span><br>{found}</td>'
                         f"<td>{kind}</td><td>{mism}</td></tr>")
 
-    how = "".join(f"<dt>{_chip(v)}</dt><dd>{_e(MEANING[v])}</dd>" for v in [o.value for o in ORDER])
+    how = "".join(f"<dt>{_friendly(v)}</dt><dd>{_chip(v, True)} {_e(MEANING[v])}</dd>" for v in [o.value for o in ORDER])
     warnings = "".join(f'<p class="warn">Warning: {_e(w)}</p>' for w in result.warnings)
     name = _e(result.report_path.name)
+    note = second_opinion_note(result)
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Claim verification: {name}</title><style>{CSS}</style></head>
 <body><main>
 <h1>Claim verification: {name}</h1>
+<div class="meta">Each fact in the report was checked against the source it cites.</div>
+{_hero(counts, judged, total)}
+{warnings}
+{"".join(groups)}
+<details class="more"><summary>More details (score, all claims, sources)</summary>
 <div class="meta">Generated {_when(result)} · judge model: {_e(result.model or "none")} · claim extraction: {"LLM" if result.extraction.used_llm else "deterministic"}</div>
-{f'<div class="meta">{_e(second_opinion_note(result))}</div>' if second_opinion_note(result) else ""}
+{f'<div class="meta">{_e(note)}</div>' if note else ""}
 <div class="summary"><div class="score">{score}<small>of judged claims supported ({counts.get("SUPPORTED", 0)} of {judged} judged; {total} claims)</small></div>
 <div style="flex:1;min-width:260px"><div class="bar" role="img" aria-label="{_e(", ".join(f"{v} {counts[v]}" for v in present))}">{bar}</div>
-<div class="legend">{filters}</div><div class="muted" style="margin-top:6px">Click a verdict to hide or show those claims.</div></div></div>
-{warnings}
-<h2>Claims</h2>
+<div class="legend">{filters}</div><div class="muted" style="margin-top:6px">Click a verdict to hide or show those rows.</div></div></div>
+<h2>All claims</h2>
 <div class="wrap"><table><thead><tr><th class="num">#</th><th>Verdict</th><th>Claim</th><th>Sources</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>
-<h2>Details</h2>
-{"".join(details)}
 <h2>Sources</h2>
 <div class="wrap"><table><thead><tr><th class="num">Key</th><th>Cited as</th><th>Found</th><th>Text checked</th><th>Metadata mismatches</th></tr></thead><tbody>{"".join(src_rows)}</tbody></table></div>
 <h2>How to read this</h2>
 <dl class="how">{how}</dl>
 <p class="muted">The score counts a claim as supported if any of its cited sources supports it. Every quote was checked to appear verbatim in the source text. Verdicts come from a local LLM and can be wrong: read the quote and the passages before relying on one.</p>
+</details>
 </main><script>{JS}</script></body></html>
 """
 

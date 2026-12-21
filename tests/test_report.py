@@ -107,3 +107,34 @@ def test_second_opinions_are_summed_up_under_the_score():
     line = "3 borderline verdicts got a second opinion: 1 agreed, 1 settled 2 of 3, 1 unsettled: check by hand."
     assert line in render_markdown(result)
     assert f'<div class="meta">{line}</div>' in render_html(result)
+
+
+# --- the plain-language layer ---------------------------------------------------------------
+from claim_verifier.report import heads_up  # noqa: E402
+
+
+def test_html_leads_with_a_plain_answer_and_groups():
+    page = render_html(make_result())
+    assert "<h2>Some facts are wrong</h2>" in page
+    assert "1 of 3 facts match their sources. 1 needs a look. 1 is wrong." in page
+    assert page.index('id="wrong"') < page.index('id="look"') < page.index('id="good"')
+    assert '<details class="group" id="good">' in page            # matches are folded away
+    assert "Made-up source" in page and "This source doesn&#x27;t seem to exist." in page
+    assert page.count('<details class="why">') == 3              # every fact keeps its details
+    assert '<details class="more">' in page and "All claims" in page
+
+
+def test_heads_up_puts_mismatches_and_doubts_in_plain_words():
+    notes = heads_up(["minor year mismatch: cited 2018, found 2017",
+                      "opinions differed (A, B, C): all three differ, kept the middle one, B; check by hand",
+                      "abstract only", "quote corrected to the exact source text"])
+    assert notes == ["The report got this source's year wrong: it says 2018, the source says 2017.",
+                     "The checker wasn't sure about this one. Have a look yourself.",
+                     "Only the paper's summary could be read, not the whole paper."]
+    assert "📝 The report got this source&#x27;s year wrong" in render_html(make_result())
+
+
+def test_every_fact_checks_out():
+    result = make_result()
+    result.results, result.extraction.claims = result.results[:1], result.extraction.claims[:1]
+    assert "<h2>Every fact checks out</h2>" in render_html(result)

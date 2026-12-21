@@ -73,6 +73,28 @@ textarea { width: 100%; min-height: 260px; resize: vertical; border: 1px solid v
 .note { margin-top: 10px; }
 [hidden] { display: none !important; }
 
+/* check screen options */
+.btn.big { font-size: 16px; padding: 10px 22px; }
+details.opts { margin-top: 26px; max-width: 640px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.opts > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.toggle.opt { align-items: flex-start; margin: 12px 0 0 4px; }
+.toggle.opt input { margin-top: 2px; flex: none; }
+
+/* run view: friendly steps first, the pipeline's own stages under "Show details" */
+.steps { list-style: none; padding: 0; margin: 22px 0 18px; display: grid; gap: 10px; max-width: 640px; }
+.steps li { display: flex; gap: 12px; align-items: center; font-size: 16px; color: var(--muted); }
+.steps .si { font-size: 22px; width: 30px; text-align: center; filter: grayscale(1); opacity: .5; }
+.steps li.active { color: var(--fg); font-weight: 650; }
+.steps li.active .si, .steps li.done .si { filter: none; opacity: 1; }
+.steps li.active::after { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent);
+                          border-top-color: transparent; animation: spin .8s linear infinite; }
+.steps li.done { color: var(--fg); }
+.steps li.done::after { content: "✓"; color: var(--ok); font-weight: 700; }
+.big-count { font-size: 22px; font-weight: 650; margin: 6px 0 10px; }
+details.tech { margin-top: 28px; max-width: 640px; }
+details.tech > summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.hero-line { font-size: 20px; font-weight: 650; margin: 6px 0; }
+
 /* run view */
 .stages { list-style: none; padding: 0; margin: 20px 0 16px; display: grid; gap: 6px; max-width: 640px; }
 .stages li { display: grid; grid-template-columns: 22px 150px 1fr; align-items: center; gap: 8px; color: var(--muted); }
